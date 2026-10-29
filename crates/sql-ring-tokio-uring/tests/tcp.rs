@@ -3,7 +3,7 @@
 #![cfg(target_os = "linux")]
 
 use bytes::BytesMut;
-use futures_util::join;
+use futures_util::future::join;
 use sql_ring_core::{Buffered, Connector, Io};
 use sql_ring_tokio_uring::{TokioUringConnector, TokioUringIo};
 use tokio_uring::net::TcpListener;
@@ -45,7 +45,7 @@ fn round_trip_over_real_tcp() {
             received
         };
 
-        let ((), received) = join!(server, client);
+        let ((), received) = join(server, client).await;
         assert_eq!(received, b"pong");
     });
 }
@@ -71,7 +71,7 @@ fn read_reports_end_of_stream() {
             assert!(buffer.is_empty());
         };
 
-        let ((), ()) = join!(server, client);
+        let ((), ()) = join(server, client).await;
     });
 }
 
@@ -103,6 +103,6 @@ fn buffered_frames_survive_tcp_segmentation() {
             client.shutdown().await.expect("shutdown");
         };
 
-        let ((), ()) = join!(server, client);
+        let ((), ()) = join(server, client).await;
     });
 }

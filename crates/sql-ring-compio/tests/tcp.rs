@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 
 use bytes::BytesMut;
 use compio::net::TcpListener;
-use futures_util::join;
+use futures_util::future::join;
 use sql_ring_compio::{CompioConnector, CompioIo};
 use sql_ring_core::{Buffered, Connector, Io};
 
@@ -57,7 +57,7 @@ async fn round_trip_over_real_tcp() {
         received
     };
 
-    let ((), received) = join!(server, client);
+    let ((), received) = join(server, client).await;
     assert_eq!(received, b"pong");
 }
 
@@ -80,7 +80,7 @@ async fn read_reports_end_of_stream() {
         assert!(buffer.is_empty());
     };
 
-    let ((), ()) = join!(server, client);
+    let ((), ()) = join(server, client).await;
 }
 
 #[compio::test]
@@ -109,5 +109,5 @@ async fn buffered_frames_survive_tcp_segmentation() {
         client.shutdown().await.expect("shutdown");
     };
 
-    let ((), ()) = join!(server, client);
+    let ((), ()) = join(server, client).await;
 }

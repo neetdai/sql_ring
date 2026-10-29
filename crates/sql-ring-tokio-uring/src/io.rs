@@ -8,9 +8,16 @@ use sql_ring_core::{BufResult, Io};
 use tokio_uring::net::TcpStream;
 
 /// A completion-based byte stream backed by `tokio-uring`.
-#[derive(Debug)]
 pub struct TokioUringIo {
     stream: TcpStream,
+}
+
+impl std::fmt::Debug for TokioUringIo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // `tokio_uring::net::TcpStream` is not `Debug`, so describe the wrapper
+        // by itself rather than printing the socket.
+        f.debug_struct("TokioUringIo").finish_non_exhaustive()
+    }
 }
 
 impl TokioUringIo {
