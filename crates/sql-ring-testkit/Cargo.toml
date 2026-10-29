@@ -1,0 +1,19 @@
+[package]
+name = "sql-ring-testkit"
+description = "Deterministic test doubles (mock driver, manual clock, in-memory duplex socket) for sql-ring."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+sql-ring-core.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+futures-executor.workspace = true
+
+[lints]
+workspace = true

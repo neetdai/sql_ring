@@ -1,0 +1,66 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/sql-ring-core",
+    "crates/sql-ring-compio",
+    "crates/sql-ring-tokio-uring",
+    "crates/sql-ring-postgres",
+    "crates/sql-ring-testkit",
+    "crates/sql-ring",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+readme = "README.md"
+keywords = ["database", "io-uring", "connection-pool", "compio", "async"]
+categories = ["database", "asynchronous"]
+
+[workspace.dependencies]
+sql-ring-core = { path = "crates/sql-ring-core", version = "0.1.0" }
+sql-ring-compio = { path = "crates/sql-ring-compio", version = "0.1.0" }
+sql-ring-tokio-uring = { path = "crates/sql-ring-tokio-uring", version = "0.1.0" }
+sql-ring-postgres = { path = "crates/sql-ring-postgres", version = "0.1.0" }
+sql-ring-testkit = { path = "crates/sql-ring-testkit", version = "0.1.0" }
+
+# Shared third-party dependencies.
+bytes = "1.7"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-executor = "0.3"
+thiserror = "2"
+
+# io_uring capable runtimes. `bytes` unlocks the BytesMut buffer impls that
+# make completion-based reads/writes zero-copy.
+compio = { version = "0.19", features = ["net", "time", "bytes"] }
+compio-buf = { version = "0.8", features = ["bytes"] }
+tokio-uring = { version = "0.5", features = ["bytes"] }
+
+# Pure (I/O-free) PostgreSQL protocol codecs, reused instead of re-implemented.
+postgres-protocol = "0.6"
+postgres-types = "0.2"
+
+# Workspace-wide lint policy: the pool and all adapters are 100% safe Rust.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+# Documentation prose mentions many identifiers; backticking all of them adds
+# noise without improving the rendered docs materially.
+doc_markdown = "allow"
+# Errors are returned on cold paths; keeping `PgError` a flat value type makes
+# pattern matching straightforward, and a few hundred bytes on an error path is
+# irrelevant next to a network round trip.
+result_large_err = "allow"
+
+[profile.release]
+lto = "thin"

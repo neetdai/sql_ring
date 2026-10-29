@@ -1,0 +1,29 @@
+[package]
+name = "sql-ring-tokio-uring"
+description = "tokio-uring runtime adapter (Linux io_uring) for sql-ring."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+# tokio-uring is Linux-only: the dependency is target gated and the crate is
+# empty on other platforms so a single workspace can be built anywhere.
+[target.'cfg(target_os = "linux")'.dependencies]
+sql-ring-core.workspace = true
+bytes.workspace = true
+tokio-uring.workspace = true
+# `lookup_host` for DNS names and `time::sleep` for the pool clock. tokio-uring
+# already hosts a tokio current-thread runtime with `enable_all()`, so the time
+# driver is available inside `tokio_uring::start`.
+tokio = { version = "1.2", features = ["net", "time"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+futures-executor.workspace = true
+futures-util.workspace = true
+sql-ring-testkit.workspace = true
+
+[lints]
+workspace = true

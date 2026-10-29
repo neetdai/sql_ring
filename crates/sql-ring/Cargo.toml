@@ -1,0 +1,32 @@
+[package]
+name = "sql-ring"
+description = "Connection pools for io_uring runtimes (compio, tokio-uring) with pluggable database protocols."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["compio"]
+compio = ["dep:sql-ring-compio"]
+tokio-uring = ["dep:sql-ring-tokio-uring"]
+postgres = ["dep:sql-ring-postgres"]
+
+[dependencies]
+sql-ring-core.workspace = true
+sql-ring-compio = { workspace = true, optional = true }
+sql-ring-tokio-uring = { workspace = true, optional = true }
+sql-ring-postgres = { workspace = true, optional = true }
+
+[dev-dependencies]
+compio = { workspace = true, features = ["macros"] }
+
+[[example]]
+name = "compio_postgres"
+required-features = ["compio", "postgres"]
+
+[lints]
+workspace = true
