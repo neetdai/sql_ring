@@ -1,6 +1,41 @@
 [package]
-name = "sql_ring"
+name = "ring-orm"
 version = "0.1.0"
 edition = "2024"
+description = "基于 compio 运行时、thread-per-core 的异步 ORM"
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/db",
+    "crates/postgresql",
+]
+
+[workspace.dependencies]
+# 关闭默认 feature，由本仓库显式决定要什么：
+# - `runtime`/`io-uring` 原本是 compio 的默认值，关掉后必须显式列出；
+# - TLS 后端（native-tls / rustls）不进这里的公共列表，
+#   而是由 `ring-orm-db` 的互斥 feature 按需开启，避免所有下游被动继承。
+compio = { version = "0.19.2", default-features = false, features = [
+    "runtime",
+    "io-uring",
+    "io",
+    "net",
+    "bumpalo",
+    "bytes",
+    "time",
+] }
+thiserror = { version = "2.0.21" }
 
 [dependencies]
+ring-orm-db = { path = "crates/db" }
+ring-orm-postgresql = { path = "crates/postgresql", optional = true }
+
+[features]
+# 门面不默认启用任何驱动，也不默认启用任何 TLS 后端：由调用方按需显式开启。
+default = []
+# 驱动默认关闭；后续 mysql / sqlite 同样以可选 feature 形式加入。
+postgresql = ["dep:ring-orm-postgresql"]
+# TLS 后端二选一（互斥，同时开启会在 `ring-orm-db` 中触发编译期错误）。
+native-tls = ["ring-orm-db/native-tls", "ring-orm-postgresql?/native-tls"]
+rustls = ["ring-orm-db/rustls", "ring-orm-postgresql?/rustls"]
