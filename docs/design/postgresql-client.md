@@ -62,6 +62,19 @@
 | M4 | TLS：SSLRequest 升级、证书校验、`prefer` 回退 | 证书过期/主机名不符必须失败；`disable` 不升级 |
 | M5 | 扩展查询协议 | 预处理语句复用、NULL、二进制结果 |
 
+### 5.1 实现进度
+
+- 2026-12-25：协议层已落地在 `crates/postgresql/src/proto`，未拆独立 crate、未引入 `bytes` 等辅助
+  crate。当前覆盖：
+  - 增量分帧（`frame.rs`）；
+  - 后端消息解码（`message.rs` 分发，`auth.rs` / `row.rs` / `detail.rs` 提供校验后的借用视图）；
+  - 前端启动包、认证、简单查询、扩展查询与 COPY 消息编码（`encode.rs`）；
+  - 线级常量与游标（`wire.rs`）。
+- 实现约束：解码零拷贝（字符串与列值借用输入缓冲，容器消息校验后提供零拷贝迭代器）；编码直接写入
+  调用方 `Vec<u8>`；协议层 sans-io、不依赖 compio；错误使用 `ring_orm_db::Error::Protocol`。
+- 尚未实现：连接状态机、认证算法（MD5 / SCRAM）、TLS 升级、查询执行与类型映射（M1–M5 的其余
+  部分）；协议层已覆盖这些流程所需的消息。
+
 ## 6. 待确认
 
 - ❓ SCRAM-SHA-256-PLUS / channel binding 是否做（受 compio-tls 限制）。

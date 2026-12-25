@@ -7,13 +7,15 @@
 //!
 //! ## 当前状态
 //!
-//! 尚未实现（脚手架）。对外暂时只重导出核心层的错误类型，用于打通依赖与特性开关。
+//! 已实现手写、sans-io、零拷贝的 v3 协议层（[`proto`]）：后端消息解码、前端消息
+//! 编码、增量分帧，以及全部单元/文档测试。连接状态机、认证流程、类型映射、方言与
+//! 连接实现尚未开始；对外仍只重导出核心层的错误类型。
 //!
 //! ## 计划的模块划分
 //!
 //! | 模块 | 职责 |
 //! | --- | --- |
-//! | `proto` | 启动包、认证、简单查询/扩展查询、`ReadyForQuery` 等消息编解码 |
+//! | `proto` | ✅ 启动包、认证、简单查询/扩展查询、`ReadyForQuery` 等消息编解码 |
 //! | `codec` | 基于完成式 IO 的读缓冲 + 帧状态机（半包/粘包处理） |
 //! | `types` | SQL 类型 ↔ Rust 类型的双向映射，含 `NULL` 与 `Option<T>` 语义 |
 //! | `dialect` | 占位符 `$1`、双引号标识符、`RETURNING`、分页语法 |
@@ -28,5 +30,7 @@
 //! cargo build -p ring-orm-postgresql --features native-tls
 //! ```
 #![forbid(unsafe_code)]
+
+pub mod proto;
 
 pub use ring_orm_db::{Error, Result};
