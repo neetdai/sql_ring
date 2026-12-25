@@ -1,6 +1,7 @@
 # `#[ring_orm::Query]` 属性宏
 
-状态：占位符规范、返回值映射、函数体生成 ✅ 已确认；执行器识别与 SQL 校验范围 🟡 / ❓。
+状态：占位符规范、返回值映射、函数体生成、泛型返回与 `Deserialize<'row>` 行解码 ✅ 已确认；
+执行器识别与 SQL 校验范围 🟡 / ❓。
 
 ## 1. 形式
 
@@ -21,6 +22,31 @@ async fn list_by_name(
 - ✅ 只支持 `async fn`；宏保留函数签名，生成函数体。
 - ✅ 不提供运行期 SQL 字符串入口；SQL 注入面被限制在编译期字面量内。
 - 🟡 函数体必须是 `{}` 或不写实际逻辑，内容会被替换。
+
+### 1.1 泛型返回与行解码（✅）
+
+`#[Query]` 函数可以是泛型函数，返回类型 `T` 只要求实现行解码 trait `Deserialize<'_>`：
+
+```rust
+#[ring_orm::Query(
+    "SELECT id, display_name FROM users WHERE display_name = :name AND id > :min_id"
+)]
+async fn list_by_name<T>(
+    pool: &ring_orm::Pool<Postgres>,   // 执行器
+    name: String,                      // 绑定参数
+    min_id: u8,
+) -> Result<T, ring_orm::Error>
+where
+    T: Deserialize<'_>,
+{
+    // 函数体会被宏替换，可以留空。
+}
+```
+
+- ✅ 行解码 trait 命名为 `Deserialize<'row>`（取代早期文档中的 `FromRow`）：`'row` 绑定行数据
+  缓冲的生命周期，允许实现从行缓冲零拷贝借用列值；拥有所有权的类型（`String` 等）在解码时复制。
+- ✅ `#[Query]` 不要求返回具体模型：只要 `T: Deserialize<'_>` 即可，`T` 可以是模型、DTO、标量等。
+- 🟡 泛型函数在签名中显式给出 `T: Deserialize<'_>` 约束（如示例）；宏生成的函数体依赖该约束才能编译。
 
 ## 2. 占位符（✅）
 
@@ -49,16 +75,21 @@ async fn list_by_name(
 
 | 返回类型 | 行为 |
 | --- | --- |
-| `Result<Vec<T>, E>` | 取所有行 |
-| `Result<Option<T>, E>` | 0 或 1 行 |
-| `Result<T, E>` | 恰好 1 行；0 行 → `Error::NotFound` |
+| `Result<Vec<T>, E>` | 取所有行，`T: Deserialize<'_>` |
+| `Result<Option<T>, E>` | 0 或 1 行，`T: Deserialize<'_>` |
+| `Result<T, E>` | 恰好 1 行；0 行 → `Error::NotFound`，`T: Deserialize<'_>` |
 | `Result<(), E>` | 执行语句，丢弃结果 |
 | `Result<ExecResult, E>` | 执行语句并返回受影响行数 |
-| `Result<i64, E>` | 单列单值查询（如 `SELECT count(*)`） |
+| `Result<i64, E>` | 单列单值查询（如 `SELECT count(*)`），`i64` 是单列 `Deserialize` 的标量特例 |
 
 - ✅ `u64` 不用来表示受影响行数（避免与 `count(*)` 的 `i64` 混淆）。
 - ✅ `E` 必须实现 `From<ring_orm::Error>`；宏生成的代码把内部错误转换为 `E`。
-- ✅ 标量类型（如 `i64`）按单列映射实现 `FromRow`。
+- ✅ 标量类型（如 `i64`）按单列映射实现 `Deserialize<'row>`。
+- ✅ 列匹配规则：行解码按**列名**匹配字段（`#[column = "..."]` 名字优先，否则字段名）；标量按单列
+  取第一列。`#[Query]` 查询的列顺序可以与结构体字段顺序不同；SQL 返回的额外列忽略。
+- ✅ 被反序列化的结构体必须实现 `Default`：解码从 `Default::default()` 出发按列名填充映射字段；
+  `#[skip]` 字段不参与映射，构造时取其 `Default` 值。
+- 🟡 缺少映射字段所需列时返回错误（不静默保留 `Default` 值）；类型不符 → 返回错误。
 
 ## 5. 生成行为（示意）
 
@@ -74,5 +105,8 @@ async fn list_by_name(
 ## 6. 待确认
 
 - ❓ 在 `schema-build` 模式下，是否顺带把 `#[Query]` 的 SQL 拿到数据库校验（列是否存在、类型是否匹配），类似 sqlx 的编译期检查？当前只定义了 Model schema 同步。
-- ❓ 是否支持在 `impl` 块的方法上使用、以及泛型函数？当前按自由函数/普通方法设计。
+- ❓ 是否支持在 `impl` 块的方法上使用（泛型函数已确认支持，见 §1.1）。
 - ❓ 参数未全部使用时是否报错（当前建议报错）。
+- ❓ 缺少映射字段所需列时的行为：返回错误（当前默认）还是保留 `Default` 值。
+- ❓ `Result<T, E>` 中 `T` 为 `()` / `ExecResult` 的特判方式（按类型路径识别，类型别名会失效），
+  以及是否允许泛型 `T` 实例化为这些类型。

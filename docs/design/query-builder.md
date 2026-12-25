@@ -26,6 +26,8 @@ let users: Vec<User> = User::model()
 - ✅ 终端 `fetch_all()` / `fetch_one()` / `fetch_optional()` 返回待执行对象；`.bind(&pool).await` 时才知道方言并渲染 SQL。
 - ✅ 构建器与数据库无关；方言在 `bind(&pool)` 时确定。
 - ✅ `when_*` 方法名由派生宏生成。
+- ✅ 构建器、`Model` 元数据与数据库无关：同一个 `Model` 可在多个数据库复用；`bind(&pool)` 时由
+  `Pool<D>` 的 `D`（驱动 / 方言类型）确定方言与类型映射。
 
 ## 2. 条件
 

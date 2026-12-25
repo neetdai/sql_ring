@@ -1,38 +1,55 @@
 # Schema 同步（三档模式）
 
-状态：三档模式、互斥规则、默认档、模式 1 的 `.env` 行为 ✅ 已确认；其余标 🟡 / ❓。
+状态：三档模式、严格三选一、默认档、模式 1 的环境变量与 `.env` 行为、模式 2 的初始化入口 ✅ 已确认；
+其余标 🟡 / ❓。
 
 ## 1. 三个 feature（✅）
 
 | feature | 模式 | 编译期 | 运行时 |
 | --- | --- | --- | --- |
 | `schema-build` | 1 | 连数据库，检查并创建/修改表 | 不再检查 |
-| `schema-runtime` | 2 | 不连库 | `ring_orm` 初始化时连库，检查并创建/修改**一次**，之后不再检查 |
+| `schema-runtime` | 2 | 不连库 | `ring_orm::init(&pool).await` 时连库，检查并创建/修改**一次**，之后不再检查 |
 | `schema-none` | 3 | 不检查 | 不检查 |
 
-- ✅ 必须**恰好**选择一个：一个都没选 → 编译错误；同时选两个及以上 → 编译错误。
+- ✅ 必须**恰好**选择一个（严格三选一）：一个都没选 → 编译错误；同时选两个及以上 → 编译错误。
 - ✅ 三档 feature 挂在 `ring-orm`（门面）上。
-- ✅ 默认档：`schema-runtime`（不连库，运行时检查一次）。
-- ❓ Cargo 的 `default` 是否写成 `["schema-runtime"]`（驱动与 TLS 仍不默认）；备选是驱动、TLS、schema 三者都不放默认、由用户显式三选一。
-- ❓ 如果默认 feature 保持为空，那么只开 `postgresql` 而不开任何一个 schema feature 会编译失败（与“必须恰好一个”的规则一致）。
+- ✅ 默认档：`schema-runtime`（不连库，运行时检查一次）；门面 Cargo 的 `default` 为
+  `["schema-runtime"]`（驱动与 TLS 仍不默认）。
+- ✅ 因为严格互斥，选择 `schema-build` 或 `schema-none` 时必须关闭默认 feature：
+
+  ```toml
+  # schema-build
+  ring-orm = { version = "...", default-features = false, features = ["postgresql", "schema-build"] }
+  # schema-none
+  ring-orm = { version = "...", default-features = false, features = ["postgresql", "schema-none"] }
+  ```
+
+- 🟡 已知代价：Cargo 的 feature 统一可能让同一依赖图里多个依赖方的不同选择合并，从而触发
+  “同时选了两个”的编译错误。严格三选一是维护者明确确认的要求，接受该约束并
+  在文档中写清 `default-features = false` 的用法。
 
 ## 2. 模式 1（`schema-build`）
 
-- ✅ 编译期连接数据库（sqlx 风格），由过程宏在编译时完成检查与建/改表。
+- ✅ 参考 sqlx：编译期连接数据库，由过程宏在编译时完成检查与建/改表。
 - ✅ 连接配置来自环境变量，并且编译期读取 `.env`（`dotenvy`）。
-- ✅ 找不到变量 → **编译失败**，错误信息提示需要设置哪个变量。
-- ✅ 只认**一个**环境变量（不做多变量回退）。
-- ❓ 变量名待定：候选 `RING_ORM_DATABASE_URL`（项目专用）或 `DATABASE_URL`（sqlx 兼容）。
+- ✅ 只认**一个**环境变量：`RING_ORM_DATABASE_URL`（项目专用，不做多变量回退，不读取 `DATABASE_URL`）。
+- ✅ 找不到变量 → **编译失败**，错误信息提示需要设置 `RING_ORM_DATABASE_URL`。
 - 🟡 已知代价：过程宏 crate 需要依赖数据库驱动（或至少一个阻塞客户端），构建期依赖数据库可达性与网络。按接受处理。
+- ❓ 多个模型时是每个派生宏各自连库，还是集中一次连接统一检查 / 建改表（避免并发 DDL 与顺序问题），
+  在实现前细化。
 - ❓ 是否需要在编译期也校验 `#[Query]` 的 SQL（见 [query-attribute.md](query-attribute.md)）。
 
 ## 3. 模式 2（`schema-runtime`，默认）
 
 - ✅ 编译期不连库。
-- ✅ 在 `ring_orm` 初始化时连接数据库，检查表结构并创建/修改表，**只做一次**，之后不再检查。
-- ✅ “一次”的作用域是**进程级**：多线程、多次初始化也只扫描一次，避免重复浪费资源。
+- ✅ 初始化入口是显式的 `ring_orm::init(&pool).await`：传入将要使用的 `Pool<D>`，由它连接数据库
+  并检查/建改表。
+- ✅ 检查并创建/修改表**只做一次**，之后不再检查。
+- ✅ “一次”的作用域是**进程级**：多线程、多次初始化（每线程各自的 `Pool<D>`）也只扫描一次，
+  避免重复浪费资源。
 - ✅ 全部 `Model` 通过**自动注册**收集（A 方案）：`#[derive(Model)]` 时自动登记，运行时遍历。
 - ❓ 自动注册的具体实现（`inventory` 一类的分布式静态注册）以及未使用模型可能被链接器裁剪的问题。
+- ❓ 进程级只做一次在 thread-per-core 多线程环境下的同步方式（首个调用者执行、其余线程如何等待/跳过）。
 - ❓ 进程级检查失败后的行为：是否缓存失败结果、是否允许重试/重新检查。
 
 ## 4. 模式 3（`schema-none`）

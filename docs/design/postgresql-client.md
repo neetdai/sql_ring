@@ -1,6 +1,6 @@
 # PostgreSQL 客户端
 
-状态：目标与范围 ✅；协议细节与取舍 ❓。
+状态：目标与范围、协议层实现路线 ✅；协议细节与取舍 ❓。
 
 ## 1. 目标
 
@@ -9,6 +9,14 @@
 3. 消息发送与回复的序列化。
 
 补充：还需要连接状态机、类型映射、错误与通知处理、取消/超时、扩展查询协议等，才能被上层 ORM 使用。
+
+### 1.1 实现路线（✅）
+
+- 协议层**手写实现**（PostgreSQL 以及后续 MySQL / SQLite 等均如此），不复用 `postgres-protocol` /
+  `postgres-types` 等第三方协议或类型库。
+- 协议层是 **sans-io + 零拷贝** 的，并且与 IO 层分开实现，详见 [protocol.md](protocol.md)。
+- 类型映射与行解码同样自研；行解码 trait 为 `Deserialize<'row>`（见 [query-attribute.md](query-attribute.md)）。
+- IO 层基于 compio 完成式读写，缓冲按值传入并随 `BufResult` 返回。
 
 ## 2. 已识别的必要组件
 
@@ -47,7 +55,7 @@
 
 | 里程碑 | 内容 | 验收 |
 | --- | --- | --- |
-| M0 | 帧层增量解码器/编码器，纯逻辑 | 录制字节流单测：半包、粘包、非法长度 |
+| M0 | 帧层增量解码器/编码器，纯逻辑、sans-io、零拷贝 | 录制字节流单测：半包、粘包、非法长度 |
 | M1 | 明文连接：TCP + Startup + `AuthenticationOk` + `ParameterStatus` | 连真实 PostgreSQL（trust），拿到 `ReadyForQuery` |
 | M2 | 简单查询 | `SELECT 1`、错误响应、`CommandComplete` |
 | M3 | 认证：MD5、SCRAM-SHA-256（含服务端签名校验） | 密码错、用户不存在、SASLprep 边界 |

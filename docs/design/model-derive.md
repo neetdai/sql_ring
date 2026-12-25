@@ -37,7 +37,9 @@ struct User {
 对每个模型生成：
 
 - `impl ring_orm::Model for User`：表名、列元数据、主键等关联常量；
-- `impl FromRow for User`：按列序号映射（`NULL` 与 `Option<T>` 语义）；
+- `impl Deserialize<'row> for User`：从行缓冲解码（按列名匹配字段的 `#[column]` 名或字段名；
+  `NULL` 与 `Option<T>` 语义；`'row` 生命周期允许零拷贝借用列值；结构体需实现 `Default`，
+  `#[skip]` 字段取其 `Default` 值；见 [query-attribute.md](query-attribute.md)）；
 - 模型专属的查询构建器 `UserQuery`，以及 `User::model() -> UserQuery`；
 - 每个字段的 `select_<field>() -> ScalarQuery<T>`（用于子查询投影与单列查询）；
 - `insert` / `update` / `delete` / `select for update`（需求已确认，API 形态见 [model-crud.md](model-crud.md)）；
@@ -79,6 +81,11 @@ impl UserQuery {
 
 ## 5. 类型映射（草案，🟡）
 
+- ✅ 模型元数据只保存 Rust 类型与列信息，**与方言无关**；同一个 `Model` 可以在多个数据库复用。
+  Rust 类型 → 具体 SQL 类型（PostgreSQL 的 `int2`、MySQL 的整数类型、SQLite 的存储类等）的映射
+  由 `bind(&pool)` 时的驱动 / 方言（`Pool<D>` 的 `D`）决定。
+- ✅ 行解码统一使用 `Deserialize<'row>`（取代早期文档中的 `FromRow`，见 [query-attribute.md](query-attribute.md)）。
+
 首批类型：
 
 | Rust 类型 | PostgreSQL 类型 | 说明 |
@@ -101,3 +108,5 @@ impl UserQuery {
 - ❓ `#[primary_key]` 的消费方：insert / update / delete / select for update 已确认要生成（见 [model-crud.md](model-crud.md)），但主键如何参与这些操作尚未定义。
 - ❓ 表名默认值（snake_case、不自动复数）、列名默认值是否接受；是否允许 schema 前缀（`#[table = "public.users"]`）。
 - ❓ `select_<field>()` 是否也支持直接取单列集合（`Vec<u8>`），还是只用于子查询投影。
+- ✅ 行映射按列名匹配；结构体必须实现 `Default`；`#[skip]` 字段在 `Deserialize` 构造时取其 `Default` 值。
+- ❓ 缺少映射字段所需列时的行为（当前按返回错误记录）、类型不符 / 多余列的处理。
