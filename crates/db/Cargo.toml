@@ -1,0 +1,21 @@
+[package]
+name = "ring-orm-db"
+version = "0.1.0"
+edition = "2024"
+description = "ring-orm 核心层：连接、连接池、心跳与方言的驱动无关抽象"
+
+[dependencies]
+compio = { workspace = true }
+thiserror = { workspace = true }
+
+[lints.cargo]
+# `compio` 目前只被 feature 转发引用，尚未出现在 Rust 代码里；
+# 连接池与心跳模块落地后会自然使用。避免在干净的基线上留告警。
+unused_dependencies = "allow"
+
+[features]
+default = []
+# TLS 后端二选一：两个 feature 互斥，同时开启会在编译期报错（见 src/lib.rs）。
+# 纯文本连接（本地开发、unix socket、内网）不需要任何 TLS feature。
+native-tls = ["compio/native-tls"]
+rustls = ["compio/rustls"]

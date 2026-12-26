@@ -1,0 +1,57 @@
+//! # ring-orm
+//!
+//! 构建在 [compio](https://docs.rs/compio) 运行时之上的异步 ORM：
+//! thread-per-core、完成式 IO（io_uring / IOCP），连接与连接池绑定在创建它的线程上。
+//!
+//! ## 分层
+//!
+//! ```text
+//! ring-orm (本 crate：门面，重导出 + feature 聚合)
+//!   ├── ring-orm-db          核心层：连接池、心跳、方言与错误（驱动无关）
+//!   └── ring-orm-postgresql  PostgreSQL 驱动（feature = "postgresql"）
+//! ```
+//!
+//! 调用方通常只需要本 crate；需要更细粒度控制时可以直接依赖 `ring-orm-db` 或具体驱动。
+//!
+//! ## 当前状态
+//!
+//! 脚手架阶段：尚未实现任何数据库功能，仅打通分层、错误类型与特性开关。
+//!
+//! ## 开启驱动
+//!
+//! 门面**不默认启用任何驱动**，需要显式开启：
+//!
+//! ```text
+//! cargo add ring-orm --features postgresql
+//! ```
+//!
+//! ## TLS
+//!
+//! TLS 后端由 `ring-orm-db` 统一收口，`native-tls` 与 `rustls` 互斥（同时启用会编译失败），
+//! 且默认都不开启——纯文本连接（本地开发、unix socket、内网）无需 TLS：
+//!
+//! ```text
+//! cargo add ring-orm --features postgresql,rustls       # 推荐：纯 Rust 实现
+//! cargo add ring-orm --features postgresql,native-tls   # 依赖系统 TLS 库
+//! ```
+//!
+//! ## 线程模型
+//!
+//! 本库**不创建运行时**，也不假定任何 `Send + Sync` 约束。调用方负责建立
+//! `compio::runtime::Runtime`，并在**同一个线程**上创建与使用连接池。
+//!
+//! ```text
+//! fn main() -> std::io::Result<()> {
+//!     compio::runtime::Runtime::new()?.block_on(async {
+//!         // 连接池在此线程创建与使用
+//!         Ok(())
+//!     })
+//! }
+//! ```
+#![forbid(unsafe_code)]
+
+pub use ring_orm_db::{Error, Result};
+
+/// PostgreSQL 驱动（包名 `ring-orm-postgresql`，目录 `crates/postgresql`）。
+#[cfg(feature = "postgresql")]
+pub use ::ring_orm_postgresql as postgresql;
