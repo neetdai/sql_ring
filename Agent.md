@@ -15,8 +15,8 @@
 | 语言 / 版次 | Rust，`edition = "2024"`，workspace `resolver = "2"` |
 | 工具链 | rustc / cargo **1.100.1**（已验证可用） |
 | 异步运行时 | **compio 0.19.2**（`thread-per-core` + 完成式 IO） |
-| 当前支持的数据库 | **PostgreSQL**（feature `postgresql`，**默认关闭**） |
-| 规划中的数据库 | MySQL、MariaDB、SQLite |
+| 当前支持的数据库 | **PostgreSQL**（feature `postgresql`）与 **MySQL**（feature `mysql`，目前只有协议层）；均**默认关闭** |
+| 规划中的数据库 | MariaDB、SQLite |
 | 代码组织 | cargo workspace：包名 `ring-orm` / `ring-orm-db` / `ring-orm-<driver>`，目录 `crates/*` |
 | 默认 feature | **空**：不开驱动、不开 TLS，全部由调用方显式选择 |
 | 核心红线 | **代码中不允许出现 `unsafe`** |
@@ -41,19 +41,23 @@
 
 ---
 
-## 2. 仓库现状（2026-12-13 快照，务必读完）
+## 2. 仓库现状（2026-12-27 更新，务必读完）
 
-当前仓库处于 **脚手架阶段**，不是可用状态。请以事实为准，不要假设已有实现。
+当前仓库处于 **协议层实现阶段**：PostgreSQL 与 MySQL 的手写 sans-io 协议层已落地，
+连接、连接池与 ORM 体系尚未实现。请以实际代码和 `docs/design/` 为准，不要假设已有实现。
 
 ### 2.1 已存在的文件
 
 | 路径 | 实际内容 |
 | --- | --- |
 | `Cargo.toml` | 根包 `ring-orm`（门面）+ workspace 根；驱动 feature 与 TLS feature 转发；`default = []`；`[workspace.dependencies]` 统一锁定 `compio`（`default-features = false`）与 `thiserror` |
-| `src/lib.rs` | 门面骨架：`#![forbid(unsafe_code)]`，重导出 `Error`/`Result`，`postgresql` feature 下以 `ring_orm::postgresql` 重导出驱动 |
+| `src/lib.rs` | 门面：`#![forbid(unsafe_code)]`，重导出 `Error`/`Result`，按 feature 重导出 `postgresql` / `mysql` 驱动 |
 | `crates/db/` | **核心层**骨架，包名 `ring-orm-db`：`lib.rs`（架构说明 + TLS 互斥保护）、`error.rs`（统一 `Error` 枚举，8 个变体） |
 | `crates/postgresql/Cargo.toml` | 包名 `ring-orm-postgresql`，依赖 `ring-orm-db`、`compio`、`thiserror`；`native-tls`/`rustls` 转发到核心层 |
-| `crates/postgresql/src/lib.rs` | 驱动骨架：计划模块划分表 + 重导出 `Error`/`Result` |
+| `crates/postgresql/src/lib.rs` | 驱动入口：模块划分表 + 重导出 `Error`/`Result`；协议层位于 `proto/` |
+| `crates/postgresql/src/proto/` | 手写、sans-io、零拷贝的 PostgreSQL v3 协议层（分帧、后端消息解码、前端消息编码） |
+| `crates/mysql/` | 包名 `ring-orm-mysql`：手写、sans-io、零拷贝的 MySQL 协议层（包分帧、握手、命令、OK/ERR/EOF、列定义、文本/二进制行） |
+| `docs/design/` | 已确认的设计决定（连接池、协议层、Model / Query 宏、schema 同步等）；与本文冲突时以设计文档为准 |
 | `.gitignore` | `/target` + `/Cargo.lock`（lock 不纳入版本控制） |
 | `Agent.md` | 本文件 |
 
@@ -80,7 +84,15 @@
 | `cargo build -p ring-orm-db --features rustls` / `--features native-tls` | exit 0 / exit 0 |
 | `cargo build -p ring-orm-db --features 'native-tls,rustls'` | **exit 101**（互斥保护生效，符合预期） |
 
-⚠️ 基线**仍无任何数据库功能**：不要把"测试通过"当作功能可用。
+⚠️ 基线**仍无连接/查询能力**：PostgreSQL 与 MySQL 的手写协议层已经可用，但连接状态机、
+认证算法、类型映射、方言与连接池尚未实现，不要把"测试通过"当作数据库功能可用。
+
+2026-12-27 追加（MySQL 协议层落地于 `crates/mysql`）：
+
+- `cargo fmt --all -- --check`：exit 0
+- `cargo clippy --workspace --all-targets -- -D warnings`：exit 0
+- `cargo test --workspace`：通过（含 MySQL 协议层集成测试与文档测试）
+- `cargo check -p ring-orm --features mysql` / `--features mysql,rustls`：exit 0 / exit 0
 
 ### 2.3 其他缺口（按需要认领，勿默默忽略）
 
@@ -106,7 +118,7 @@
 | `src/` | `ring-orm` | **门面**：重导出、`Database`/`Pool` 入口、feature 开关聚合 | `ring-orm-db` + 各驱动（feature 门控） |
 | `crates/db` | `ring-orm-db` | **核心层**：连接/语句/行/值的抽象、trait 定义、连接池、心跳、错误、方言接口 | 仅 `compio`、`thiserror`、`bytes` 等基础设施 |
 | `crates/postgresql` | `ring-orm-postgresql` | **PostgreSQL 驱动**：协议编解码、PG 类型映射、方言实现 | `ring-orm-db` + `compio` |
-| `crates/mysql`（未来） | `ring-orm-mysql` | MySQL / MariaDB 驱动 | `ring-orm-db` + `compio` |
+| `crates/mysql` | `ring-orm-mysql` | **MySQL / MariaDB 驱动**：协议层已实现，连接/类型/方言待实现 | `ring-orm-db` + `compio` |
 | `crates/sqlite`（未来） | `ring-orm-sqlite` | SQLite 驱动 | `ring-orm-db` + `compio` |
 
 ### 3.2 依赖方向（硬规则，评审时逐条核对）
@@ -114,12 +126,17 @@
 ```
 ring-orm              ──> ring-orm-db               ✅ 门面依赖核心层
 ring-orm              ──> ring-orm-postgresql       ✅ 门面依赖驱动（feature 门控）
+ring-orm              ──> ring-orm-mysql            ✅ 门面依赖驱动（feature 门控）
 ring-orm-postgresql   ──> ring-orm-db               ✅ 驱动依赖核心层
+ring-orm-mysql        ──> ring-orm-db               ✅ 驱动依赖核心层
 ring-orm-db           ──> compio, thiserror         ✅ 核心层只依赖基础设施
 
 ring-orm-db           ──> ring-orm-postgresql       ❌ 绝对禁止
+ring-orm-db           ──> ring-orm-mysql            ❌ 绝对禁止
 ring-orm-postgresql   ──> ring-orm-mysql            ❌ 绝对禁止
+ring-orm-mysql        ──> ring-orm-postgresql       ❌ 绝对禁止
 ring-orm-postgresql   ──> ring-orm                  ❌ 绝对禁止（反向依赖门面）
+ring-orm-mysql        ──> ring-orm                  ❌ 绝对禁止（反向依赖门面）
 ```
 
 - **核心层不认识任何具体数据库。** 如果 `ring-orm-db` 里出现 `Postgres` / `MySql` 字样，设计已经错了。
@@ -279,7 +296,8 @@ TLS 能力**只由 `ring-orm-db` 的 feature 定义**，驱动与门面只做转
 | --- | --- |
 | `ring-orm-db`（`crates/db`） | `native-tls = ["compio/native-tls"]`、`rustls = ["compio/rustls"]` |
 | `ring-orm-postgresql`（`crates/postgresql`） | `native-tls = ["ring-orm-db/native-tls", "compio/native-tls"]`、`rustls = ["ring-orm-db/rustls", "compio/rustls"]` |
-| `ring-orm`（门面） | `native-tls = ["ring-orm-db/native-tls", "ring-orm-postgresql?/native-tls"]`、`rustls = ["ring-orm-db/rustls", "ring-orm-postgresql?/rustls"]` |
+| `ring-orm-mysql`（`crates/mysql`） | `native-tls = ["ring-orm-db/native-tls", "compio/native-tls"]`、`rustls = ["ring-orm-db/rustls", "compio/rustls"]` |
+| `ring-orm`（门面） | `native-tls = ["ring-orm-db/native-tls", "ring-orm-postgresql?/native-tls", "ring-orm-mysql?/native-tls"]`、`rustls = ["ring-orm-db/rustls", "ring-orm-postgresql?/rustls", "ring-orm-mysql?/rustls"]` |
 
 - **驱动与 TLS 全部默认关闭**：门面 `default = []`。既要驱动又要 TLS 时写成 `--features postgresql,rustls`；生产环境建议 `rustls`（纯 Rust、无系统库依赖）。
 - **互斥由编译期保证**：`db/src/lib.rs` 里的 `cfg(all(native-tls, rustls))` + `compile_error!`，同时启用直接构建失败。
@@ -455,7 +473,7 @@ fn pg_url() -> Option<String> {
 ## 10. 常用命令
 
 > ℹ️ 默认 feature 为**空**：直接 `cargo build -p ring-orm` 不会编译任何驱动。
-> 要构建驱动代码，请带 `--features postgresql`（或直接 `--workspace`，它会构建全部成员）。
+> 要构建驱动代码，请带 `--features postgresql` 或 `--features mysql`（或直接 `--workspace`，它会构建全部成员）。
 
 | 目的 | 命令 |
 | --- | --- |
@@ -469,6 +487,7 @@ fn pg_url() -> Option<String> {
 | 文档测试 | `cargo test --workspace --doc` |
 | 构建（PostgreSQL + rustls） | `cargo build -p ring-orm --features postgresql,rustls` |
 | 构建（PostgreSQL + native-tls） | `cargo build -p ring-orm --features postgresql,native-tls` |
+| 构建（MySQL + rustls） | `cargo build -p ring-orm --features mysql,rustls` |
 | 构建（默认：无驱动、无 TLS） | `cargo build -p ring-orm` |
 | TLS 互斥负向校验（**必须失败**） | `cargo build -p ring-orm-db --features 'native-tls,rustls'` |
 | 安全红线自查 | `git grep -n --untracked "unsafe" -- '*.rs'` |

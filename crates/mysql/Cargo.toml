@@ -1,0 +1,17 @@
+[package]
+name = "ring-orm-mysql"
+version = "0.1.0"
+edition = "2024"
+description = "ring-orm 的 MySQL / MariaDB 驱动：手写 sans-io 协议层、类型映射与方言实现"
+
+[dependencies]
+ring-orm-db = { path = "../db" }
+compio = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+default = []
+# TLS 后端二选一，最终转发到核心层的同一组 feature；
+# 同时启用两个会在 `ring-orm-db` 中触发编译期错误。
+native-tls = ["ring-orm-db/native-tls", "compio/native-tls"]
+rustls = ["ring-orm-db/rustls", "compio/rustls"]
