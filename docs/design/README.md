@@ -18,6 +18,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [core-pool.md](core-pool.md) | 核心层：`Driver` / `Connection` / `Transaction` 结构与 `Pool<D>` 线程本地池、归还、心跳、闭包事务 |
+| [connection.md](connection.md) | 连接层：驱动无关的异步执行契约、行结果缓冲所有权、SQLite 同步执行适配 |
 | [protocol.md](protocol.md) | 协议层：手写、sans-io、零拷贝，与 IO 层分离 |
 | [model-derive.md](model-derive.md) | `#[derive(ring_orm::Model)]`：属性、生成的接口、列元数据与类型映射 |
 | [query-builder.md](query-builder.md) | 模型查询构建器：`when_*` / `or_when_*` / `and` / `or`、子查询、排序分页、终端方法 |
@@ -79,3 +80,5 @@
     （见 [core-pool.md](core-pool.md)）。
 14. ❓ PostgreSQL 客户端细节：认证 / TLS / `sslmode` / 结果格式 / 语句缓存 / v1 类型覆盖 / 通知处理等
     （见 [postgresql-client.md](postgresql-client.md)）。
+15. ❓ 连接层细节：`Driver` / `Connection` / `Executor` 的 trait 形态、`RowSet` 缓冲所有权、超时/取消语义、
+    SQLite 同步执行适配与连接重置（见 [connection.md](connection.md)）。
