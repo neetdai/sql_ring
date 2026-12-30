@@ -1,9 +1,7 @@
 # ring-orm 设计文档
 
 本目录记录各模块的**设计决定**。项目正式名称为 `ring-orm`（核心 `ring-orm-db`、PostgreSQL 驱动
-`ring-orm-postgresql`）。仓库目录名 `sql_ring` 与根 [AGENTS.md](../../AGENTS.md) 中描述的 `sql-ring`
-五 crate 方案是**过时且未开始**的内容，不作为设计或实现依据；早期协作约定见 [Agent.md](../../Agent.md)，
-与本文档及其子文档已确认标记冲突时，以设计文档为准。
+`ring-orm-postgresql`）。
 
 ## 状态标记
 
@@ -30,7 +28,7 @@
 ## 全局约定
 
 - ✅ **命名**：项目与包名统一为 `ring-orm` / `ring-orm-db` / `ring-orm-postgresql`（代码路径
-  `ring_orm::*`）；`sql_ring` / 根 `AGENTS.md` 中的 `sql-ring` 方案已过时且未开始。
+  `ring_orm::*`）。
 - ✅ **公开 API 不接受运行时 SQL 字符串**。SQL 只来自：`Model` 派生的查询构建器、
   `#[ring_orm::Query]` 的编译期 SQL 字面量，以及内部协议 / 迁移代码。
 - ✅ 标识符（表名、列名）来自编译期元数据；值一律参数绑定。

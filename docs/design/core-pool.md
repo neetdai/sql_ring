@@ -5,8 +5,6 @@
 ## 1. 命名与边界
 
 - 项目正式名称与包名为 `ring-orm`（核心 `ring-orm-db`、PostgreSQL 驱动 `ring-orm-postgresql`）。
-  仓库目录名 `sql_ring` 与根 `AGENTS.md` 中描述的 `sql-ring` 五 crate 方案是**过时且未开始**的内容，
-  不作为设计或实现依据。
 - `Driver` / `Connection` / `Transaction` 的结构与 trait 形态参考 `sqlx` 的对应设计；
   核心层保持驱动无关，具体数据库实现放在各自驱动 crate 中。
 - `Pool<D>` 的类型参数 `D` 是**驱动 / 方言类型**。

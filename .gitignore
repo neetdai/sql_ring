@@ -24,6 +24,6 @@ rustc-ice-*.txt
 #.idea/
 /target
 
-# Cargo.lock 不纳入版本控制（决策见 Agent.md 2.3）：
+# Cargo.lock 不纳入版本控制：
 # 本仓库是供他人依赖的库，实际依赖版本由使用方各自的 lock 文件决定。
 /Cargo.lock
