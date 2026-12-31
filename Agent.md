@@ -1,4 +1,4 @@
-# AGENTS.md — ring-orm 协作契约
+# Agent.md — ring-orm 协作契约
 
 > 本文件是 **AI agent 与本仓库人类贡献者共用的工作契约**。
 > 动手写代码前，必须先读第 2、3、4、5 节。
@@ -46,20 +46,23 @@
 当前仓库处于 **协议层实现阶段**：PostgreSQL 与 MySQL 的手写 sans-io 协议层已落地，
 连接、连接池与 ORM 体系尚未实现。请以实际代码和 `docs/design/` 为准，不要假设已有实现。
 
-### 2.1 已存在的文件
+### 2.1 已存在的文件与目录
 
 | 路径 | 实际内容 |
 | --- | --- |
 | `Cargo.toml` | 根包 `ring-orm`（门面）+ workspace 根；驱动 feature 与 TLS feature 转发；`default = []`；`[workspace.dependencies]` 统一锁定 `compio`（`default-features = false`）与 `thiserror` |
 | `src/lib.rs` | 门面：`#![forbid(unsafe_code)]`，重导出 `Error`/`Result`，按 feature 重导出 `postgresql` / `mysql` 驱动 |
-| `crates/db/` | **核心层**骨架，包名 `ring-orm-db`：`lib.rs`（架构说明 + TLS 互斥保护）、`error.rs`（统一 `Error` 枚举，8 个变体） |
-| `crates/postgresql/Cargo.toml` | 包名 `ring-orm-postgresql`，依赖 `ring-orm-db`、`compio`、`thiserror`；`native-tls`/`rustls` 转发到核心层 |
-| `crates/postgresql/src/lib.rs` | 驱动入口：模块划分表 + 重导出 `Error`/`Result`；协议层位于 `proto/` |
-| `crates/postgresql/src/proto/` | 手写、sans-io、零拷贝的 PostgreSQL v3 协议层（分帧、后端消息解码、前端消息编码） |
-| `crates/mysql/` | 包名 `ring-orm-mysql`：手写、sans-io、零拷贝的 MySQL 协议层（包分帧、握手、命令、OK/ERR/EOF、列定义、文本/二进制行） |
-| `docs/design/` | 已确认的设计决定（连接池、协议层、Model / Query 宏、schema 同步等）；与本文冲突时以设计文档为准 |
-| `.gitignore` | `/target` + `/Cargo.lock`（lock 不纳入版本控制） |
+| `crates/db/` | **核心层**骨架，包名 `ring-orm-db`：`src/lib.rs`（架构说明 + TLS 互斥保护）、`src/error.rs`（统一 `Error` 枚举，8 个变体）；连接池与连接抽象尚未实现 |
+| `crates/postgresql/` | 包名 `ring-orm-postgresql`：`src/lib.rs`（驱动入口、重导出）、`src/proto/`（手写、sans-io、零拷贝的 PostgreSQL v3 协议层）、`tests/protocol.rs`（协议集成测试）；连接/类型/方言待实现 |
+| `crates/mysql/` | 包名 `ring-orm-mysql`：`src/lib.rs`、`src/proto/`（手写、sans-io、零拷贝的 MySQL 协议层）、`tests/`（协议集成测试）；连接/类型/方言待实现 |
+| `docs/design/` | 当前设计文档（连接池、协议层、Model / Query 宏、schema 同步等）；与本文冲突时以设计文档为准 |
+| `.github/workflows/ci.yml` | CI：格式检查、clippy、workspace 测试与 `unsafe` 文本审计 |
+| `.gitignore` | 忽略 `target`、构建/编辑器产物与 `/Cargo.lock`；`Cargo.lock` 当前仍被 Git 跟踪 |
+| `Cargo.lock` | 当前存在且被 Git 跟踪 |
+| `LICENSE` | 许可证文件 |
 | `Agent.md` | 本文件 |
+
+> 旧 `crates/sql-ring*` 与 `docs/architecture.md` 已删除；当前设计文档只有 `docs/design/`。
 
 ### 2.2 ✅ 构建已修复（原阻塞项，已解决）
 
@@ -96,16 +99,15 @@
 
 ### 2.3 其他缺口（按需要认领，勿默默忽略）
 
-- 无 `README.md`、`LICENSE`、`rust-toolchain.toml`、`rustfmt.toml`、`.github/workflows/`。
+- 根目录当前没有 `README.md`；也没有 `rust-toolchain.toml`、`rustfmt.toml`。`LICENSE` 与 `.github/workflows/ci.yml` 已存在。
 - `Cargo.toml` 缺少 `license`、`repository` 字段（发布 crates.io 前必须补；`description` 已补）。
-- **`Cargo.lock` 不纳入版本控制**（已写入 `.gitignore`）：本仓库是供他人依赖的库，实际版本由使用方各自的 lock 决定。本地构建仍会生成它，**不要提交**。
-- 连接池、心跳、连接抽象、方言 trait **尚未实现**，`ring-orm-db` 目前只有错误类型。
-- 包名已统一为 `ring-orm` / `ring-orm-db` / `ring-orm-postgresql`；**新增驱动照此命名**，不再讨论改名。
+- `Cargo.lock` 已写入 `.gitignore`，但当前仍被 Git 跟踪；是否取消跟踪待定。本仓库是供他人依赖的库，实际依赖版本应由使用方各自的 lock 决定。
+- 连接池、心跳、连接抽象、方言 trait **尚未实现**，`ring-orm-db` 目前只有 `src/lib.rs` 与 `src/error.rs`。
+- 包名已统一为 `ring-orm` / `ring-orm-db` / `ring-orm-postgresql` / `ring-orm-mysql`；**新增驱动照此命名**，不再讨论改名。
 
 ### 2.4 Git 状态
 
-- 分支 `master`，**尚无任何提交**，无 remote。
-- 首次提交建议：`chore: 初始化 workspace 骨架`。
+- 分支 `main`，已有提交，已配置 remote `origin`。
 
 ---
 
@@ -117,7 +119,7 @@
 | --- | --- | --- | --- |
 | `src/` | `ring-orm` | **门面**：重导出、`Database`/`Pool` 入口、feature 开关聚合 | `ring-orm-db` + 各驱动（feature 门控） |
 | `crates/db` | `ring-orm-db` | **核心层**：连接/语句/行/值的抽象、trait 定义、连接池、心跳、错误、方言接口 | 仅 `compio`、`thiserror`、`bytes` 等基础设施 |
-| `crates/postgresql` | `ring-orm-postgresql` | **PostgreSQL 驱动**：协议编解码、PG 类型映射、方言实现 | `ring-orm-db` + `compio` |
+| `crates/postgresql` | `ring-orm-postgresql` | **PostgreSQL 驱动**：协议层已实现，连接/类型/方言待实现 | `ring-orm-db` + `compio` |
 | `crates/mysql` | `ring-orm-mysql` | **MySQL / MariaDB 驱动**：协议层已实现，连接/类型/方言待实现 | `ring-orm-db` + `compio` |
 | `crates/sqlite`（未来） | `ring-orm-sqlite` | SQLite 驱动 | `ring-orm-db` + `compio` |
 
@@ -143,7 +145,7 @@ ring-orm-mysql        ──> ring-orm                  ❌ 绝对禁止（反�
 - 驱动之间零耦合；跨库能力（如"统一迁移"）放在门面层或独立 crate，不要塞进驱动。
 - 出现循环依赖 → 停止实现，先调整模块/抽象，不要把 trait 塞进某个具体驱动里绕过。
 
-### 3.3 `ring-orm-db` 内部模块建议划分
+### 3.3 `ring-orm-db` 内部模块建议划分（尚未实现）
 
 | 模块 | 内容 | 红线 |
 | --- | --- | --- |
@@ -181,7 +183,7 @@ ring-orm-mysql        ──> ring-orm                  ❌ 绝对禁止（反�
   ```
 
   只允许匹配到注释、文档与 `forbid(unsafe_code)` 这几行。
-  （必须带 `--untracked`：本仓库尚无提交，不加这个参数 `git grep` 只搜索引，会给出"零匹配"的假绿。）
+  （必须带 `--untracked`：新创建但尚未 `git add` 的 `.rs` 文件默认不会被 `git grep` 搜索到。）
 
 ### R2. 库代码不 panic
 

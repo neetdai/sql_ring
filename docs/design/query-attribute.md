@@ -45,6 +45,8 @@ where
 
 - ✅ 行解码 trait 命名为 `Deserialize<'row>`（取代早期文档中的 `FromRow`）：`'row` 绑定行数据
   缓冲的生命周期，允许实现从行缓冲零拷贝借用列值；拥有所有权的类型（`String` 等）在解码时复制。
+- ✅ 执行层输出**原始行视图**；`Deserialize<'row>` 的职责是把原始行视图转换为业务模型。行视图
+  借用行缓冲的生命周期用 GAT 表达，目标尽量零拷贝（见 [core-traits.md](core-traits.md)）。
 - ✅ `#[Query]` 不要求返回具体模型：只要 `T: Deserialize<'_>` 即可，`T` 可以是模型、DTO、标量等。
 - 🟡 泛型函数在签名中显式给出 `T: Deserialize<'_>` 约束（如示例）；宏生成的函数体依赖该约束才能编译。
 

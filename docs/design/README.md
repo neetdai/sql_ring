@@ -1,9 +1,7 @@
 # ring-orm 设计文档
 
 本目录记录各模块的**设计决定**。项目正式名称为 `ring-orm`（核心 `ring-orm-db`、PostgreSQL 驱动
-`ring-orm-postgresql`）。仓库目录名 `sql_ring` 与根 [AGENTS.md](../../AGENTS.md) 中描述的 `sql-ring`
-五 crate 方案是**过时且未开始**的内容，不作为设计或实现依据；早期协作约定见 [Agent.md](../../Agent.md)，
-与本文档及其子文档已确认标记冲突时，以设计文档为准。
+`ring-orm-postgresql`）。
 
 ## 状态标记
 
@@ -18,7 +16,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [core-pool.md](core-pool.md) | 核心层：`Driver` / `Connection` / `Transaction` 结构与 `Pool<D>` 线程本地池、归还、心跳、闭包事务 |
-| [connection.md](connection.md) | 连接层：驱动无关的异步执行契约、行结果缓冲所有权、SQLite 同步执行适配 |
+| [core-traits.md](core-traits.md) | 核心 trait 分层：`Pool` / `PoolConnection` 具体类型，`Executor` / `Transaction` trait，连接类型与原始行视图，流式取消 |
 | [protocol.md](protocol.md) | 协议层：手写、sans-io、零拷贝，与 IO 层分离 |
 | [model-derive.md](model-derive.md) | `#[derive(ring_orm::Model)]`：属性、生成的接口、列元数据与类型映射 |
 | [query-builder.md](query-builder.md) | 模型查询构建器：`when_*` / `or_when_*` / `and` / `or`、子查询、排序分页、终端方法 |
@@ -31,7 +29,7 @@
 ## 全局约定
 
 - ✅ **命名**：项目与包名统一为 `ring-orm` / `ring-orm-db` / `ring-orm-postgresql`（代码路径
-  `ring_orm::*`）；`sql_ring` / 根 `AGENTS.md` 中的 `sql-ring` 方案已过时且未开始。
+  `ring_orm::*`）。
 - ✅ **公开 API 不接受运行时 SQL 字符串**。SQL 只来自：`Model` 派生的查询构建器、
   `#[ring_orm::Query]` 的编译期 SQL 字面量，以及内部协议 / 迁移代码。
 - ✅ 标识符（表名、列名）来自编译期元数据；值一律参数绑定。
@@ -43,9 +41,13 @@
   `Model` 可在多个数据库复用，方言在 `bind(&pool)` 时确定。`Pool<D>` 是线程本地池（`!Send`），
   按“最小常驻数量 / 最大常驻数量 / 最大可使用数量”管理常驻连接与临时连接；达到最大可使用数量
   时排队等待，超时返回池耗尽错误；启动创建或心跳补足最小常驻连接失败时返回错误并记录日志。
-  事务只通过 `Pool::transaction` 闭包控制生命周期，不单独暴露 begin / commit / rollback；
+  事务只通过 `PoolConnection::transaction` 闭包控制生命周期，不单独暴露 begin / commit / rollback；
   连接以 RAII guard `PoolConnection<D>` 暴露，`Drop` 同步归还到池中或关闭底层连接
   （见 [core-pool.md](core-pool.md)）。
+- ✅ **核心 trait 分层**：`Pool<D>` / `PoolConnection<D>` 是核心具体类型；`Executor` /
+  `Transaction` 是 trait；`Executor<'a, T>` 的 `T` 是连接类型；执行结果是原始行视图（生命周期用
+  GAT 表达），业务模型通过 `Deserialize` 转换；游标中断由 `FetchStream::abort` 负责
+  （见 [core-traits.md](core-traits.md)）。
 - ✅ **行解码**：`#[derive(Model)]` 与 `#[Query]` 共用行解码 trait `Deserialize<'row>`
   （取代早期文档中的 `FromRow`），支持零拷贝借用行缓冲；`#[Query]` 函数支持泛型返回
   `T: Deserialize<'_>`。行映射按**列名**匹配字段（`#[column]` 名优先，否则字段名），目标结构体
@@ -80,5 +82,6 @@
     （见 [core-pool.md](core-pool.md)）。
 14. ❓ PostgreSQL 客户端细节：认证 / TLS / `sslmode` / 结果格式 / 语句缓存 / v1 类型覆盖 / 通知处理等
     （见 [postgresql-client.md](postgresql-client.md)）。
-15. ❓ 连接层细节：`Driver` / `Connection` / `Executor` 的 trait 形态、`RowSet` 缓冲所有权、超时/取消语义、
-    SQLite 同步执行适配与连接重置（见 [connection.md](connection.md)）。
+15. ❓ 核心 trait 具体签名与执行模型：`Executor` / `FetchStream` 的 GAT 与生命周期、公共行视图
+    抽象、`Statement` / 参数 / 方言、`FetchStream::abort` 语义、`Transaction` trait 的具体类型等
+    （见 [core-traits.md](core-traits.md)）。

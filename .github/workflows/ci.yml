@@ -24,22 +24,8 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # tokio-uring is exercised by its own job: some CI containers disable
-      # io_uring_setup, which would otherwise mask every other test result.
       - name: Tests
-        run: cargo test --workspace --exclude sql-ring-tokio-uring
-
-  io-uring:
-    name: tokio-uring (linux)
-    runs-on: ubuntu-latest
-    # GitHub's sandboxed runners do not always allow io_uring_setup; the job
-    # reports the limitation without turning the whole workflow red.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Tests
-        run: cargo test -p sql-ring-tokio-uring
+        run: cargo test --workspace
 
   no-unsafe:
     name: no unsafe

@@ -5,8 +5,6 @@
 ## 1. 命名与边界
 
 - 项目正式名称与包名为 `ring-orm`（核心 `ring-orm-db`、PostgreSQL 驱动 `ring-orm-postgresql`）。
-  仓库目录名 `sql_ring` 与根 `AGENTS.md` 中描述的 `sql-ring` 五 crate 方案是**过时且未开始**的内容，
-  不作为设计或实现依据。
 - `Driver` / `Connection` / `Transaction` 的结构与 trait 形态参考 `sqlx` 的对应设计；
   核心层保持驱动无关，具体数据库实现放在各自驱动 crate 中。
 - `Pool<D>` 的类型参数 `D` 是**驱动 / 方言类型**。
@@ -139,27 +137,30 @@ impl<D> Drop for Connection<D> {
 
 ## 3. 事务：闭包控制生命周期
 
-核心层**不单独提供** `Pool::begin` / `commit` / `rollback` 公开方法；事务的整个生命周期由
-`Pool::transaction` 的闭包控制：
+核心层**不单独提供** `begin` / `commit` / `rollback` 公开方法；事务必须由 `PoolConnection` 发起，
+整个生命周期由 `PoolConnection::transaction` 的闭包控制（2026-12-31 确认；入口从 `Pool` 移到
+`PoolConnection`，因为只有连接 guard 才能执行事务）：
 
 - 闭包返回 `Ok(T)` → 提交事务并返回 `Ok(T)`；
 - 闭包返回 `Err(E)` → 回滚事务并返回 `Err(E)`；
-- 获取连接 / 开启事务 / 提交 / 回滚本身的错误向上传播；
-- `Transaction<'_, D>` 的生命周期与 `Pool<D>` 的借用绑定，**不能跨线程使用**（`!Send`）；
+- 开启事务 / 提交 / 回滚本身的错误向上传播；
+- `Transaction<'_, D>` 的生命周期与 `PoolConnection<D>` 的借用绑定，**不能跨线程使用**（`!Send`）；
+- 闭包直接包含事务上下文（guard 的职责），`PoolConnection::transaction` 不返回单独的 guard；
 - 事务中的连接异常断开时按 [2.5](#25-事务中连接异常断开) 处理：连接直接 drop，不回流到池中。
 
-接口形态如下（✅ 已由维护者确认，2026-12-24）：闭包内部需要 `await` 异步查询，因此使用
-`AsyncFnOnce`；`E: From<Error>` 使池/连接错误可以通过 `?` 转换到调用方错误类型：
+接口形态如下（✅ 已由维护者确认；入口于 2026-12-31 确认移至 `PoolConnection`）：闭包内部需要
+`await` 异步查询，因此使用 `AsyncFnOnce`；`E: From<Error>` 使池/连接错误可以通过 `?` 转换到
+调用方错误类型：
 
 ```rust
-impl<D: Driver> Pool<D> {
+impl<D: Driver> PoolConnection<D> {
     pub async fn transaction<F, T, E>(&mut self, f: F) -> Result<T, E>
     where
         F: AsyncFnOnce(&mut Transaction<'_, D>) -> Result<T, E>,
         E: From<Error>,
     {
-        let mut connection = self.pool.get_connection().await?;
-        let mut transaction = connection.begin().await?;
+        // 示意：begin/commit/rollback 是 Connection / Transaction 的内部能力。
+        let mut transaction = self.begin().await?;
         match f(&mut transaction).await {
             Ok(value) => {
                 transaction.commit().await?;
@@ -175,10 +176,13 @@ impl<D: Driver> Pool<D> {
 ```
 
 > 示意：`begin()` / `commit()` / `rollback()` 是 `Connection` / `Transaction` 的内部能力，
-> 不由 `Pool<D>` 公开暴露；由闭包统一决定提交或回滚，调用方不会漏写。
+> 不由 `PoolConnection<D>` 或 `Pool<D>` 公开暴露；由闭包统一决定提交或回滚，调用方不会漏写。
+> trait 分层与执行模型见 [core-traits.md](core-traits.md)。
 
 ### 3.1 待细化（❓）
 
 1. 闭包返回 `Err` 且 `rollback()` 本身也失败时，向上返回原始业务错误还是回滚错误。
 2. 闭包内 `panic` 时事务连接如何处理（不得以脏状态回流，需明确 drop / 毒化语义）。
 3. 嵌套事务 / savepoint 是否支持待定。
+4. `Pool` 层是否保留自动获取连接的事务便捷入口（如 `Pool::transaction`）待定；当前入口为
+   `PoolConnection::transaction`。
