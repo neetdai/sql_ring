@@ -15,8 +15,8 @@
 | 语言 / 版次 | Rust，`edition = "2024"`，workspace `resolver = "2"` |
 | 工具链 | rustc / cargo **1.100.1**（已验证可用） |
 | 异步运行时 | **compio 0.19.2**（`thread-per-core` + 完成式 IO） |
-| 当前支持的数据库 | **PostgreSQL**（feature `postgresql`）与 **MySQL**（feature `mysql`，目前只有协议层）；均**默认关闭** |
-| 规划中的数据库 | MariaDB、SQLite |
+| 当前支持的数据库 | **PostgreSQL**（feature `postgresql`）、**MySQL**（feature `mysql`，目前只有协议层）与 **SQLite**（feature `sqlite`，目前只有数据库文件格式解析层）；均**默认关闭** |
+| 规划中的数据库 | MariaDB |
 | 代码组织 | cargo workspace：包名 `ring-orm` / `ring-orm-db` / `ring-orm-<driver>`，目录 `crates/*` |
 | 默认 feature | **空**：不开驱动、不开 TLS，全部由调用方显式选择 |
 | 核心红线 | **代码中不允许出现 `unsafe`** |
@@ -41,10 +41,11 @@
 
 ---
 
-## 2. 仓库现状（2026-12-27 更新，务必读完）
+## 2. 仓库现状（2026-12-31 更新，务必读完）
 
 当前仓库处于 **协议层实现阶段**：PostgreSQL 与 MySQL 的手写 sans-io 协议层已落地，
-连接、连接池与 ORM 体系尚未实现。请以实际代码和 `docs/design/` 为准，不要假设已有实现。
+SQLite 的数据库文件格式解析层已落地；连接、连接池与 ORM 体系尚未实现。
+请以实际代码和 `docs/design/` 为准，不要假设已有实现。
 
 ### 2.1 已存在的文件与目录
 
@@ -55,6 +56,7 @@
 | `crates/db/` | **核心层**骨架，包名 `ring-orm-db`：`src/lib.rs`（架构说明 + TLS 互斥保护）、`src/error.rs`（统一 `Error` 枚举，8 个变体）；连接池与连接抽象尚未实现 |
 | `crates/postgresql/` | 包名 `ring-orm-postgresql`：`src/lib.rs`（驱动入口、重导出）、`src/proto/`（手写、sans-io、零拷贝的 PostgreSQL v3 协议层）、`tests/protocol.rs`（协议集成测试）；连接/类型/方言待实现 |
 | `crates/mysql/` | 包名 `ring-orm-mysql`：`src/lib.rs`、`src/proto/`（手写、sans-io、零拷贝的 MySQL 协议层）、`tests/`（协议集成测试）；连接/类型/方言待实现 |
+| `crates/sqlite/` | 包名 `ring-orm-sqlite`：`src/lib.rs`（`#![forbid(unsafe_code)]`）、`src/proto/`（手写、sans-io、零拷贝的 SQLite 数据库文件格式解析层：头、varint、B-tree 页/单元、溢出页、记录）、`tests/`（格式解析测试与真实 1 KiB 数据库夹具）；纯 Rust 引擎/VFS/连接/类型/方言待实现 |
 | `docs/design/` | 当前设计文档（连接池、协议层、Model / Query 宏、schema 同步等）；与本文冲突时以设计文档为准 |
 | `.github/workflows/ci.yml` | CI：格式检查、clippy、workspace 测试与 `unsafe` 文本审计 |
 | `.gitignore` | 忽略 `target`、构建/编辑器产物与 `/Cargo.lock`；`Cargo.lock` 当前仍被 Git 跟踪 |
@@ -97,13 +99,22 @@
 - `cargo test --workspace`：通过（含 MySQL 协议层集成测试与文档测试）
 - `cargo check -p ring-orm --features mysql` / `--features mysql,rustls`：exit 0 / exit 0
 
+2026-12-31 追加（SQLite 文件格式解析层落地于 `crates/sqlite`）：
+
+- `cargo fmt --all -- --check`：exit 0
+- `cargo clippy --workspace --all-targets -- -D warnings`：exit 0
+- `cargo test -p ring-orm-sqlite`：29 个测试通过（含 3 个 doctest）
+- `cargo test --workspace`：通过
+- `cargo check -p ring-orm --features sqlite` / `--features sqlite,rustls` / `--features sqlite,native-tls`：exit 0 / exit 0 / exit 0
+
 ### 2.3 其他缺口（按需要认领，勿默默忽略）
 
 - 根目录当前没有 `README.md`；也没有 `rust-toolchain.toml`、`rustfmt.toml`。`LICENSE` 与 `.github/workflows/ci.yml` 已存在。
 - `Cargo.toml` 缺少 `license`、`repository` 字段（发布 crates.io 前必须补；`description` 已补）。
 - `Cargo.lock` 已写入 `.gitignore`，但当前仍被 Git 跟踪；是否取消跟踪待定。本仓库是供他人依赖的库，实际依赖版本应由使用方各自的 lock 决定。
 - 连接池、心跳、连接抽象、方言 trait **尚未实现**，`ring-orm-db` 目前只有 `src/lib.rs` 与 `src/error.rs`。
-- 包名已统一为 `ring-orm` / `ring-orm-db` / `ring-orm-postgresql` / `ring-orm-mysql`；**新增驱动照此命名**，不再讨论改名。
+- SQLite 目前只有数据库文件格式解析层：纯 Rust SQL 引擎、VFS、同步执行适配、B-tree 遍历/溢出页链装配、WAL 解析、类型映射、方言与连接均未实现。
+- 包名已统一为 `ring-orm` / `ring-orm-db` / `ring-orm-postgresql` / `ring-orm-mysql` / `ring-orm-sqlite`；**新增驱动照此命名**，不再讨论改名。
 
 ### 2.4 Git 状态
 
@@ -121,7 +132,7 @@
 | `crates/db` | `ring-orm-db` | **核心层**：连接/语句/行/值的抽象、trait 定义、连接池、心跳、错误、方言接口 | 仅 `compio`、`thiserror`、`bytes` 等基础设施 |
 | `crates/postgresql` | `ring-orm-postgresql` | **PostgreSQL 驱动**：协议层已实现，连接/类型/方言待实现 | `ring-orm-db` + `compio` |
 | `crates/mysql` | `ring-orm-mysql` | **MySQL / MariaDB 驱动**：协议层已实现，连接/类型/方言待实现 | `ring-orm-db` + `compio` |
-| `crates/sqlite`（未来） | `ring-orm-sqlite` | SQLite 驱动 | `ring-orm-db` + `compio` |
+| `crates/sqlite` | `ring-orm-sqlite` | **SQLite 驱动**：文件格式解析层已实现，引擎/VFS/连接待实现 | `ring-orm-db` + `compio` |
 
 ### 3.2 依赖方向（硬规则，评审时逐条核对）
 
@@ -299,7 +310,8 @@ TLS 能力**只由 `ring-orm-db` 的 feature 定义**，驱动与门面只做转
 | `ring-orm-db`（`crates/db`） | `native-tls = ["compio/native-tls"]`、`rustls = ["compio/rustls"]` |
 | `ring-orm-postgresql`（`crates/postgresql`） | `native-tls = ["ring-orm-db/native-tls", "compio/native-tls"]`、`rustls = ["ring-orm-db/rustls", "compio/rustls"]` |
 | `ring-orm-mysql`（`crates/mysql`） | `native-tls = ["ring-orm-db/native-tls", "compio/native-tls"]`、`rustls = ["ring-orm-db/rustls", "compio/rustls"]` |
-| `ring-orm`（门面） | `native-tls = ["ring-orm-db/native-tls", "ring-orm-postgresql?/native-tls", "ring-orm-mysql?/native-tls"]`、`rustls = ["ring-orm-db/rustls", "ring-orm-postgresql?/rustls", "ring-orm-mysql?/rustls"]` |
+| `ring-orm-sqlite`（`crates/sqlite`） | `native-tls = ["ring-orm-db/native-tls", "compio/native-tls"]`、`rustls = ["ring-orm-db/rustls", "compio/rustls"]`（SQLite 不使用 TLS，仅转发同名 feature） |
+| `ring-orm`（门面） | `native-tls = ["ring-orm-db/native-tls", "ring-orm-postgresql?/native-tls", "ring-orm-mysql?/native-tls", "ring-orm-sqlite?/native-tls"]`、`rustls = ["ring-orm-db/rustls", "ring-orm-postgresql?/rustls", "ring-orm-mysql?/rustls", "ring-orm-sqlite?/rustls"]` |
 
 - **驱动与 TLS 全部默认关闭**：门面 `default = []`。既要驱动又要 TLS 时写成 `--features postgresql,rustls`；生产环境建议 `rustls`（纯 Rust、无系统库依赖）。
 - **互斥由编译期保证**：`db/src/lib.rs` 里的 `cfg(all(native-tls, rustls))` + `compile_error!`，同时启用直接构建失败。
@@ -490,6 +502,8 @@ fn pg_url() -> Option<String> {
 | 构建（PostgreSQL + rustls） | `cargo build -p ring-orm --features postgresql,rustls` |
 | 构建（PostgreSQL + native-tls） | `cargo build -p ring-orm --features postgresql,native-tls` |
 | 构建（MySQL + rustls） | `cargo build -p ring-orm --features mysql,rustls` |
+| 构建（SQLite） | `cargo build -p ring-orm --features sqlite` |
+| 构建（SQLite + rustls） | `cargo build -p ring-orm --features sqlite,rustls` |
 | 构建（默认：无驱动、无 TLS） | `cargo build -p ring-orm` |
 | TLS 互斥负向校验（**必须失败**） | `cargo build -p ring-orm-db --features 'native-tls,rustls'` |
 | 安全红线自查 | `git grep -n --untracked "unsafe" -- '*.rs'` |

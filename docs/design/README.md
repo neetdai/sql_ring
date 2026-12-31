@@ -24,6 +24,7 @@
 | [model-crud.md](model-crud.md) | insert / update / delete / select for update、软删除、钩子、自动时间字段 |
 | [schema-sync.md](schema-sync.md) | schema 三档模式：编译期检查 / 运行时检查 / 不检查 |
 | [postgresql-client.md](postgresql-client.md) | PostgreSQL 客户端范围、compio 约束、里程碑 |
+| [sqlite.md](sqlite.md) | SQLite 驱动：数据库文件格式解析层（已实现）与引擎/VFS 后续划分 |
 | [tracing.md](tracing.md) | 可选 tracing feature 与埋点范围 |
 
 ## 全局约定

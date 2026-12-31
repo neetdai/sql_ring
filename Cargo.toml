@@ -10,6 +10,7 @@ members = [
     "crates/db",
     "crates/postgresql",
     "crates/mysql",
+    "crates/sqlite",
 ]
 
 [workspace.dependencies]
@@ -32,22 +33,27 @@ thiserror = { version = "2.0.21" }
 ring-orm-db = { path = "crates/db" }
 ring-orm-postgresql = { path = "crates/postgresql", optional = true }
 ring-orm-mysql = { path = "crates/mysql", optional = true }
+ring-orm-sqlite = { path = "crates/sqlite", optional = true }
 
 [features]
 # 门面不默认启用任何驱动，也不默认启用任何 TLS 后端：由调用方按需显式开启。
 default = []
-# 驱动默认关闭；后续 sqlite 同样以可选 feature 形式加入。
+# 驱动默认关闭；SQLite 同样以可选 feature 形式加入。
 postgresql = ["dep:ring-orm-postgresql"]
 # MySQL / MariaDB 驱动默认关闭；目前只实现协议层。
 mysql = ["dep:ring-orm-mysql"]
+# SQLite 驱动默认关闭；目前只实现数据库文件格式解析层。
+sqlite = ["dep:ring-orm-sqlite"]
 # TLS 后端二选一（互斥，同时开启会在 `ring-orm-db` 中触发编译期错误）。
 native-tls = [
     "ring-orm-db/native-tls",
     "ring-orm-postgresql?/native-tls",
     "ring-orm-mysql?/native-tls",
+    "ring-orm-sqlite?/native-tls",
 ]
 rustls = [
     "ring-orm-db/rustls",
     "ring-orm-postgresql?/rustls",
     "ring-orm-mysql?/rustls",
+    "ring-orm-sqlite?/rustls",
 ]

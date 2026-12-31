@@ -10,14 +10,15 @@
 //!   ├── ring-orm-db          核心层：连接池、心跳、方言与错误（驱动无关）
 //!   └── ring-orm-postgresql  PostgreSQL 驱动（feature = "postgresql"）
 //!   └── ring-orm-mysql       MySQL 驱动（feature = "mysql"）
+//!   └── ring-orm-sqlite      SQLite 驱动（feature = "sqlite"）
 //! ```
 //!
 //! 调用方通常只需要本 crate；需要更细粒度控制时可以直接依赖 `ring-orm-db` 或具体驱动。
 //!
 //! ## 当前状态
 //!
-//! PostgreSQL 与 MySQL 的手写、sans-io、零拷贝协议层已落地；连接、连接池、
-//! 类型映射与 ORM 体系尚未实现。
+//! PostgreSQL 与 MySQL 的手写、sans-io、零拷贝协议层已落地，SQLite 的数据库
+//! 文件格式解析层已落地；连接、连接池、类型映射与 ORM 体系尚未实现。
 //!
 //! ## 开启驱动
 //!
@@ -26,6 +27,7 @@
 //! ```text
 //! cargo add ring-orm --features postgresql
 //! cargo add ring-orm --features mysql
+//! cargo add ring-orm --features sqlite
 //! ```
 //!
 //! ## TLS
@@ -62,3 +64,7 @@ pub use ::ring_orm_postgresql as postgresql;
 /// MySQL 驱动（包名 `ring-orm-mysql`，目录 `crates/mysql`）。
 #[cfg(feature = "mysql")]
 pub use ::ring_orm_mysql as mysql;
+
+/// SQLite 驱动（包名 `ring-orm-sqlite`，目录 `crates/sqlite`）。
+#[cfg(feature = "sqlite")]
+pub use ::ring_orm_sqlite as sqlite;
