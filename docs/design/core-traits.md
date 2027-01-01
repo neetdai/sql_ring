@@ -1,7 +1,16 @@
 # 核心 trait 分层与执行模型（草案）
 
 状态：以下类型分工与执行方向 ✅ 已确认（维护者，2026-12-31）；trait 的具体签名、关联类型与
-生命周期仍 ❓。
+生命周期仍 ❓（2027-01-01 已收敛闭包事务与 `Executor` 生命周期，见下）。
+
+实现进度（2027-01-01）：第一版 trait 骨架已落在 `crates/db/src/traits.rs`，其中
+`Driver` 关联 `Connection` / `Config` / `Dialect` / `Statement` / `Params` / `Row` /
+`FetchStream` 并提供 `connect`；`Connection` 提供 `ping` / `reset` / `is_usable` /
+`close` / `begin_transaction` 与 `Transaction` GAT；`Executor<T>` 的借用生命周期在
+`execute` 方法上，返回 `FetchStream<'a>`；`Transaction` 提供 `begin` / `commit` /
+`rollback` 与 `Connection` 关联类型，并实现 `Executor`。闭包事务由
+`Connection::begin_transaction` 统一驱动：闭包返回 `Ok` 提交、`Err` 回滚，不向用户返回事务
+guard；下方 §3 的待确认项继续保留（第 6 项已收敛）。
 
 ## 1. 类型分工
 
@@ -15,15 +24,19 @@
 - ✅ `PoolConnection` 与 `Connection` 的执行入口语义等价：`pool_connection.execute(...)` 与
   `connection.execute(...)` 应对同一连接得到等价行为。`PoolConnection` 只负责池纳管，不改变执行
   语义。
-- ✅ `Executor<'a, T>` 的类型参数 `T` 是**连接类型**：`Connection` 使用自身作为 `T`，
+- ✅ `Executor<T>` 的类型参数 `T` 是**连接类型**：`Connection` 使用自身作为 `T`，
   `PoolConnection` 使用其管理的连接类型作为 `T`；不是 `PoolConnection` 类型本身。
-- ✅ 事务入口是 `PoolConnection::transaction`；只有 `PoolConnection` 才能发起事务。
-  - 不单独公开 `begin` / `commit` / `rollback`。
-  - `PoolConnection::transaction` **直接接受闭包**，不返回单独的事务 guard；闭包参数提供事务内的
-    执行上下文（guard 的职责在闭包内）。
+  借用生命周期 `'a` 在 `execute` 方法上（2027-01-01 调整），这样持有连接借用的事务也能实现
+  `Executor`。
+- ✅ 事务入口是闭包式的 `Connection::begin_transaction`（2027-01-01 调整：原为
+  `PoolConnection::transaction`；池纳管连接后续由 `PoolConnection` 以同一语义转发）。
+  - 不单独公开 `begin` / `commit` / `rollback`；`Transaction::begin` / `commit` / `rollback`
+    是驱动与核心层的生命周期操作，`commit` / `rollback` 按值消费句柄，闭包只拿到 `&mut`。
+  - `begin_transaction` **直接接受闭包**，不返回单独的事务 guard；闭包参数
+    `&mut Self::Transaction<'a>` 提供事务内的执行上下文。
   - 闭包返回 `Ok` → 提交，返回 `Err` → 回滚；错误传播与 `E: From<Error>` 沿用
     [core-pool.md](core-pool.md) §3。
-  - `Pool` 层是否保留自动获取连接的事务便捷入口（原 `Pool::transaction`）见待确认。
+  - `Pool` 层是否保留自动获取连接的事务便捷入口，以及 `PoolConnection` 的转发命名，见待确认。
 
 ## 2. 执行、行视图与流
 
@@ -37,7 +50,7 @@
 ## 3. 待确认（本次未记录为结论）
 
 1. `Executor` / `Transaction` 的完整 trait 签名：`execute` 是返回执行器对象还是直接执行；
-   `PoolConnection` / `Connection` 是返回 `impl Executor<'_, ...>` 还是自身实现 / Deref；关联类型
+   `PoolConnection` / `Connection` 是返回 `impl Executor<...>` 还是自身实现 / Deref；关联类型
    （`Statement` / `Rows` / `FetchStream`）与生命周期如何安排。
 2. 原始行视图的公共抽象：各驱动是否共用 `RowView` / `Row<'row>` 接口，还是各自实现；
    `Deserialize` 的最终方法签名。
@@ -46,8 +59,10 @@
 4. 零拷贝与批量 API：`fetch_all` / `Vec<T>` 对借用模型的所有权策略。
 5. `FetchStream::abort` 的语义：只用于游标挂起后停止，还是也能取消阻塞中的 `next`；连接清理、
    复用或毒化；是否需要独立的取消句柄。
-6. `Transaction` trait 的具体类型/关联类型（Driver GAT 或核心具体包装）；闭包参数类型；
-   `Transaction` 是否需要实现 `Executor`；`Pool` 层是否保留便捷事务入口。
+6. ✅ 已确认（2027-01-01）：`Transaction` 是 `Connection` 的 GAT（`Transaction<'a>`），闭包
+   参数为 `&mut Self::Transaction<'a>`，`Transaction` 实现 `Executor`；入口为
+   `Connection::begin_transaction`。仍待确认：`Pool` / `PoolConnection` 是否保留便捷事务入口
+   及命名。
 7. 驱动层细节：`Driver` / `Connection` 的 `Config` 与 `connect` 归属、`Statement` 的参数与
    占位符、`Dialect`、错误类型统一、`ping` 的可变性等。
 8. 连接池配置、心跳、guard 的具体实现仍见 [core-pool.md](core-pool.md) §2.7 与 §3.1。

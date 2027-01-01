@@ -53,7 +53,7 @@ SQLite 的数据库文件格式解析层已落地；连接、连接池与 ORM �
 | --- | --- |
 | `Cargo.toml` | 根包 `ring-orm`（门面）+ workspace 根；驱动 feature 与 TLS feature 转发；`default = []`；`[workspace.dependencies]` 统一锁定 `compio`（`default-features = false`）与 `thiserror` |
 | `src/lib.rs` | 门面：`#![forbid(unsafe_code)]`，重导出 `Error`/`Result`，按 feature 重导出 `postgresql` / `mysql` 驱动 |
-| `crates/db/` | **核心层**骨架，包名 `ring-orm-db`：`src/lib.rs`（架构说明 + TLS 互斥保护）、`src/error.rs`（统一 `Error` 枚举，8 个变体）；连接池与连接抽象尚未实现 |
+| `crates/db/` | **核心层**骨架，包名 `ring-orm-db`：`src/lib.rs`（架构说明 + TLS 互斥保护）、`src/error.rs`（统一 `Error` 枚举，8 个变体）、`src/traits.rs`（`Driver` / `Connection` / `Executor` / `Transaction` 初版 trait 骨架：闭包式 `Connection::begin_transaction`、`Executor<T>` 方法级借用生命周期、事务 GAT 与 `Executor` 实现）、`tests/traits.rs`（mock driver 的提交/回滚、错误传播与自定义错误类型测试）；连接池与连接实现尚未实现 |
 | `crates/postgresql/` | 包名 `ring-orm-postgresql`：`src/lib.rs`（驱动入口、重导出）、`src/proto/`（手写、sans-io、零拷贝的 PostgreSQL v3 协议层）、`tests/protocol.rs`（协议集成测试）；连接/类型/方言待实现 |
 | `crates/mysql/` | 包名 `ring-orm-mysql`：`src/lib.rs`、`src/proto/`（手写、sans-io、零拷贝的 MySQL 协议层）、`tests/`（协议集成测试）；连接/类型/方言待实现 |
 | `crates/sqlite/` | 包名 `ring-orm-sqlite`：`src/lib.rs`（`#![forbid(unsafe_code)]`）、`src/proto/`（手写、sans-io、零拷贝的 SQLite 数据库文件格式解析层：头、varint、B-tree 页/单元、溢出页、记录）、`tests/`（格式解析测试与真实 1 KiB 数据库夹具）；纯 Rust 引擎/VFS/连接/类型/方言待实现 |
@@ -107,12 +107,25 @@ SQLite 的数据库文件格式解析层已落地；连接、连接池与 ORM �
 - `cargo test --workspace`：通过
 - `cargo check -p ring-orm --features sqlite` / `--features sqlite,rustls` / `--features sqlite,native-tls`：exit 0 / exit 0 / exit 0
 
+2027-01-01 追加（核心 trait 初版落地于 `crates/db/src/traits.rs`）：
+
+- `cargo test -p ring-orm-db`：通过（含 mock driver 实现 `Driver` / `Connection` / `Executor` / `Transaction` 的测试）
+- `cargo clippy -p ring-orm-db --all-targets -- -D warnings`：exit 0
+
+2027-01-01 追加（闭包式事务 `Connection::begin_transaction` 与 `Executor<T>` 方法级生命周期落地于
+`crates/db/src/traits.rs`）：
+
+- `cargo fmt --all -- --check`：exit 0
+- `cargo clippy --workspace --all-targets -- -D warnings`：exit 0
+- `cargo test --workspace`：通过（`ring-orm-db` 新增 6 个事务测试：提交、回滚、自定义错误、
+  begin / commit / rollback 失败传播）
+
 ### 2.3 其他缺口（按需要认领，勿默默忽略）
 
 - 根目录当前没有 `README.md`；也没有 `rust-toolchain.toml`、`rustfmt.toml`。`LICENSE` 与 `.github/workflows/ci.yml` 已存在。
 - `Cargo.toml` 缺少 `license`、`repository` 字段（发布 crates.io 前必须补；`description` 已补）。
 - `Cargo.lock` 已写入 `.gitignore`，但当前仍被 Git 跟踪；是否取消跟踪待定。本仓库是供他人依赖的库，实际依赖版本应由使用方各自的 lock 决定。
-- 连接池、心跳、连接抽象、方言 trait **尚未实现**，`ring-orm-db` 目前只有 `src/lib.rs` 与 `src/error.rs`。
+- 连接池、心跳、连接实现、方言 trait **尚未实现**；`ring-orm-db` 目前有 `src/lib.rs`、`src/error.rs` 与 `src/traits.rs`（第一版 `Driver` / `Connection` / `Executor` / `Transaction`，含闭包式事务）。
 - SQLite 目前只有数据库文件格式解析层：纯 Rust SQL 引擎、VFS、同步执行适配、B-tree 遍历/溢出页链装配、WAL 解析、类型映射、方言与连接均未实现。
 - 包名已统一为 `ring-orm` / `ring-orm-db` / `ring-orm-postgresql` / `ring-orm-mysql` / `ring-orm-sqlite`；**新增驱动照此命名**，不再讨论改名。
 

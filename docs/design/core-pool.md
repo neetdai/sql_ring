@@ -126,7 +126,7 @@ impl<D> Drop for Connection<D> {
    （是否在下个心跳周期重试）。
 4. **`PoolConnection::drop` 如何访问池**：草案结构中未包含池引用 / 句柄；需要确定是持有
    `&'pool Pool<D>`（配合内部可变性）、`Rc<RefCell<PoolInner<D>>>` 还是其他方式，以及其生命周期
-   与 `Transaction<'_, D>` 的关系。
+   与事务句柄 `Connection::Transaction<'_>` 的关系。
 5. **安全实现 `Drop`**：实现了 `Drop` 的类型不能把字段移出；需要确定用 `Option<Connection<D>>`
    等方式取出连接，并明确池内 `ring` 中的 `PoolConnection` 与对外 guard 是否应区分类型，
    避免 `Pool` 销毁时 `Drop` 重入归还到正在销毁的池。
@@ -137,52 +137,64 @@ impl<D> Drop for Connection<D> {
 
 ## 3. 事务：闭包控制生命周期
 
-核心层**不单独提供** `begin` / `commit` / `rollback` 公开方法；事务必须由 `PoolConnection` 发起，
-整个生命周期由 `PoolConnection::transaction` 的闭包控制（2026-12-31 确认；入口从 `Pool` 移到
-`PoolConnection`，因为只有连接 guard 才能执行事务）：
+核心层**不单独提供** `begin` / `commit` / `rollback` 公开方法；事务由闭包控制整个生命周期。
+2027-01-01 起，底层入口是 `Connection::begin_transaction`；`PoolConnection` 是池纳管连接上的
+转发入口（原 2026-12-31 约定的 `PoolConnection::transaction` 保留为转发层，语义不变）：
 
 - 闭包返回 `Ok(T)` → 提交事务并返回 `Ok(T)`；
 - 闭包返回 `Err(E)` → 回滚事务并返回 `Err(E)`；
 - 开启事务 / 提交 / 回滚本身的错误向上传播；
-- `Transaction<'_, D>` 的生命周期与 `PoolConnection<D>` 的借用绑定，**不能跨线程使用**（`!Send`）；
-- 闭包直接包含事务上下文（guard 的职责），`PoolConnection::transaction` 不返回单独的 guard；
+- 闭包参数是 `&mut Self::Transaction<'a>`；事务句柄持有连接借用并实现 `Executor`，其生命周期与
+  开启它的连接借用绑定，**不能跨线程使用**（`!Send`）；
+- 用户拿不到事务的所有权；`Transaction::commit(self)` / `rollback(self)` 按值消费句柄，不能从
+  闭包参数手动调用；
+- 闭包直接包含事务上下文（guard 的职责），`begin_transaction` / `transaction` 不返回单独的 guard；
 - 事务中的连接异常断开时按 [2.5](#25-事务中连接异常断开) 处理：连接直接 drop，不回流到池中。
 
-接口形态如下（✅ 已由维护者确认；入口于 2026-12-31 确认移至 `PoolConnection`）：闭包内部需要
-`await` 异步查询，因此使用 `AsyncFnOnce`；`E: From<Error>` 使池/连接错误可以通过 `?` 转换到
-调用方错误类型：
+接口形态如下（✅ 已由维护者确认；2027-01-01 入口收敛到 `Connection::begin_transaction`；
+`PoolConnection::transaction` 后续以相同闭包语义转发）：闭包内部需要 `await` 异步查询，
+因此使用 `AsyncFnOnce`；`E: From<Error>` 使池/连接错误可以通过 `?` 转换到调用方错误类型。
+下面只展开 `Connection` 的事务部分：
 
 ```rust
-impl<D: Driver> PoolConnection<D> {
-    pub async fn transaction<F, T, E>(&mut self, f: F) -> Result<T, E>
+pub trait Connection: Sized {
+    type Transaction<'a>: Transaction<'a, Connection = Self> + 'a where Self: 'a;
+
+    async fn begin_transaction<'a, T, E, F>(&'a mut self, f: F) -> Result<T, E>
     where
-        F: AsyncFnOnce(&mut Transaction<'_, D>) -> Result<T, E>,
+        F: for<'b> AsyncFnOnce(&'b mut Self::Transaction<'a>) -> Result<T, E>,
         E: From<Error>,
     {
-        // 示意：begin/commit/rollback 是 Connection / Transaction 的内部能力。
-        let mut transaction = self.begin().await?;
+        let mut transaction = <Self::Transaction<'a> as Transaction<'a>>::begin(self)
+            .await
+            .map_err(E::from)?;
         match f(&mut transaction).await {
             Ok(value) => {
-                transaction.commit().await?;
+                <Self::Transaction<'a> as Transaction<'a>>::commit(transaction)
+                    .await
+                    .map_err(E::from)?;
                 Ok(value)
             }
-            Err(err) => {
-                transaction.rollback().await?;
-                Err(err)
+            Err(error) => {
+                <Self::Transaction<'a> as Transaction<'a>>::rollback(transaction)
+                    .await
+                    .map_err(E::from)?;
+                Err(error)
             }
         }
     }
 }
 ```
 
-> 示意：`begin()` / `commit()` / `rollback()` 是 `Connection` / `Transaction` 的内部能力，
-> 不由 `PoolConnection<D>` 或 `Pool<D>` 公开暴露；由闭包统一决定提交或回滚，调用方不会漏写。
-> trait 分层与执行模型见 [core-traits.md](core-traits.md)。
+> 示意：`Transaction` 的 `begin` / `commit` / `rollback` 是驱动与核心层的内部能力，不由
+> `Connection` / `PoolConnection` / `Pool` 作为裸方法公开；由闭包统一决定提交或回滚，调用方
+> 不会漏写。`Connection::begin_transaction` 的实际签名与错误转换以
+> `crates/db/src/traits.rs` 为准；trait 分层与执行模型见 [core-traits.md](core-traits.md)。
 
 ### 3.1 待细化（❓）
 
 1. 闭包返回 `Err` 且 `rollback()` 本身也失败时，向上返回原始业务错误还是回滚错误。
 2. 闭包内 `panic` 时事务连接如何处理（不得以脏状态回流，需明确 drop / 毒化语义）。
 3. 嵌套事务 / savepoint 是否支持待定。
-4. `Pool` 层是否保留自动获取连接的事务便捷入口（如 `Pool::transaction`）待定；当前入口为
-   `PoolConnection::transaction`。
+4. `Pool` 层是否保留自动获取连接的事务便捷入口（如 `Pool::transaction`）待定；当前底层入口为
+   `Connection::begin_transaction`，`PoolConnection::transaction` 作为转发层待实现。

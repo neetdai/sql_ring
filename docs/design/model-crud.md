@@ -85,7 +85,9 @@ User::model().when_id_eq(1).delete().bind(&pool).await?;
 
 - ❓ API 形态：`fetch_all_for_update()`、`.for_update().fetch_all()`、还是独立方法。
 - ⚠️ `SELECT ... FOR UPDATE` 只有在事务中才有意义（否则锁在语句结束后释放）；这要求 core 先提供事务 API，并且 `for update` 的执行必须在事务连接上。
-- ✅ 核心层事务已确定为闭包式 `Pool::transaction`（不单独暴露 begin / commit / rollback，见
-  [core-pool.md](core-pool.md)）；`for update` 查询应在事务闭包内基于 `&mut Transaction<'_, D>` 执行。
+- ✅ 核心层事务已确定为闭包式 `Connection::begin_transaction`（池入口为
+  `PoolConnection::transaction`，待实现；不单独暴露 begin / commit / rollback，见
+  [core-pool.md](core-pool.md)）；`for update` 查询应在事务闭包内基于闭包参数
+  `&mut Transaction<'a>` 执行。
 - ❓ 是否需要 `NOWAIT` / `SKIP LOCKED`。
 - ❓ 与分页、聚合、软删除的组合规则。

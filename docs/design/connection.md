@@ -12,7 +12,8 @@
 - 为 SQLite 驱动隔离同步、阻塞的嵌入式引擎；
 - 执行已渲染的 SQL 与绑定参数，返回结构化行结果和受影响行数；
 - 向连接池暴露 `ping`、`reset`、可用性判断等驱动无关能力；
-- 管理事务的底层 `begin` / `commit` / `rollback` 生命周期。
+- 提供闭包式事务入口 `begin_transaction`；事务句柄的 `begin` / `commit` / `rollback`
+  生命周期由驱动与核心层内部管理。
 
 连接层不负责：
 
@@ -85,7 +86,7 @@
 | `ping` | 驱动最轻量的健康检查；PostgreSQL 可以是 `SELECT 1`，MySQL 是 `COM_PING`，SQLite 可以是本地轻量语句或无网络往返的检查 |
 | `reset` | 归还连接前清理会话状态；具体清理内容由驱动定义（事务回滚、语句缓存、PRAGMA 等） |
 | `is_usable` | 同步判断传输/协议/文件句柄是否已损坏；损坏的连接绝不再回流 |
-| `begin` | 驱动的内部事务开始能力，面向事务包装器；不直接作为 `Pool` 的公开 API |
+| `begin_transaction` | 闭包式事务入口：开启事务、执行闭包、按返回的 `Result` 提交或回滚；不向用户暴露裸的 `begin` / `commit` / `rollback` |
 | `close` | 优雅关闭连接；是否需要异步协议告别由驱动决定 |
 
 约束：
@@ -102,7 +103,8 @@
 
 - `Pool<D>`；
 - `PoolConnection<D>`；
-- `Transaction<'_, D>`。
+- `Connection`（各驱动的连接类型）；
+- `Connection::Transaction<'a>`（事务句柄，借用连接并实现 `Executor`）。
 
 职责：
 
@@ -116,10 +118,12 @@
 
 ### 3.4 `Transaction` 🟡
 
-- 事务生命周期继续由闭包式 `Pool::transaction` 控制（✅，见 [core-pool.md](core-pool.md)）；
-  不因连接层扩展而重新暴露 `Pool::begin` / `commit` / `rollback`。
-- `Transaction<'_, D>` 借用连接/池，并实现 `Executor`，供闭包内查询使用。
-- `begin` / `commit` / `rollback` 的底层 SQL 与错误处理由驱动负责：
+- 事务生命周期由闭包式 `Connection::begin_transaction` 控制（✅，2027-01-01 调整；
+  `PoolConnection::transaction` 后续以相同语义转发，见 [core-pool.md](core-pool.md)）；
+  不向用户暴露 `begin` / `commit` / `rollback`。
+- 事务句柄是 `Connection::Transaction<'a>`，持有开启它的连接借用并实现 `Executor`，供闭包内
+  查询使用；用户只拿到 `&mut`，不能手动提交或回滚。
+- `Transaction::begin` / `commit` / `rollback` 的底层 SQL 与错误处理由驱动负责：
   PostgreSQL/MySQL 使用各自的事务语句；SQLite 需要映射到 `BEGIN DEFERRED / IMMEDIATE / EXCLUSIVE` 等模式。
 - 若将来支持隔离级别、只读事务或 savepoint，应通过驱动能力/方言映射，不能把 PostgreSQL 的
   isolation level 语法当成所有驱动的前提。SQLite 的事务模式与隔离级别语义不同，具体 API 待确认。
