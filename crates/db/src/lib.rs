@@ -31,6 +31,18 @@
 //! cargo build -p ring-orm-db                            # 不启用任何 TLS 后端
 //! ```
 //!
+//! ## 日志门面（可选 feature `tracing`）
+//!
+//! [`log`] 模块**始终编译**，是仓库内唯一的日志入口：feature `tracing` 开启时把调用转发到
+//! `tracing` 正常记录；关闭时不启用本 crate 对 `tracing` 的直接依赖，所有日志入口都是空操作，
+//! 调用方无需 `#[cfg]` 或条件分支。日志能力由本 crate 的 feature 统一收口，驱动与门面只转发
+//! 同名 feature。
+//!
+//! ```text
+//! cargo build -p ring-orm-db --features tracing
+//! cargo test -p ring-orm-db --features tracing
+//! ```
+//!
 //! ## 红线
 //!
 //! 本 crate 及本仓库全部 crate 均 `#![forbid(unsafe_code)]`，库路径不允许 `panic!`/`unwrap`。
@@ -50,6 +62,7 @@
 #![forbid(unsafe_code)]
 
 pub mod error;
+pub mod log;
 pub mod row;
 pub mod stream;
 pub mod traits;

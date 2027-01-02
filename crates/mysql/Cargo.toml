@@ -15,3 +15,5 @@ default = []
 # 同时启用两个会在 `ring-orm-db` 中触发编译期错误。
 native-tls = ["ring-orm-db/native-tls", "compio/native-tls"]
 rustls = ["ring-orm-db/rustls", "compio/rustls"]
+# 日志 / 可观测性：转发到核心层同名 feature，最终由 `ring-orm-db` 控制编译。
+tracing = ["ring-orm-db/tracing"]

@@ -25,7 +25,7 @@
 | [schema-sync.md](schema-sync.md) | schema 三档模式：编译期检查 / 运行时检查 / 不检查 |
 | [postgresql-client.md](postgresql-client.md) | PostgreSQL 客户端范围、compio 约束、里程碑 |
 | [sqlite.md](sqlite.md) | SQLite 驱动：数据库文件格式解析层（已实现）与引擎/VFS 后续划分 |
-| [tracing.md](tracing.md) | 可选 tracing feature 与埋点范围 |
+| [tracing.md](tracing.md) | 可选 tracing feature、埋点范围与 `crates/db/src/log/` 日志门面 |
 
 ## 全局约定
 
@@ -64,7 +64,8 @@
   模式 1 使用环境变量 `RING_ORM_DATABASE_URL`；模式 2 通过显式 `ring_orm::init(&pool).await`
   触发、进程级只做一次；运行时检查通过**自动注册**收集全部 `Model`（A 方案）。
 - ✅ 条件支持 `when_*`（AND）、`or_when_*`（OR）、`and(组)` / `or(组)`（括号）和 `like_suffix`。
-- ✅ `tracing` 做成可选 feature。
+- ✅ `tracing` 做成可选 feature（默认关闭）：`crates/db/src/log/` 是始终编译的日志门面，开启时
+  转发到 `tracing` 并记录，关闭时所有入口为空操作；能力只在 `ring-orm-db` 定义，驱动与门面转发。
 
 ## 待确认问题汇总
 

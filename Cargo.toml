@@ -29,6 +29,8 @@ compio = { version = "0.19.2", default-features = false, features = [
 ] }
 thiserror = { version = "2.0.21" }
 serde = { version = "1.0.229", features = ["derive"] }
+# 日志只需要基础事件 API；显式关闭默认 feature，不引入 `attributes` 过程宏。
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [dependencies]
 ring-orm-db = { path = "crates/db" }
@@ -57,4 +59,11 @@ rustls = [
     "ring-orm-postgresql?/rustls",
     "ring-orm-mysql?/rustls",
     "ring-orm-sqlite?/rustls",
+]
+# 日志 / 可观测性（`tracing`）：默认关闭，最终由 `ring-orm-db` 的 feature 控制编译。
+tracing = [
+    "ring-orm-db/tracing",
+    "ring-orm-postgresql?/tracing",
+    "ring-orm-mysql?/tracing",
+    "ring-orm-sqlite?/tracing",
 ]

@@ -40,6 +40,16 @@
 //! cargo add ring-orm --features postgresql,native-tls   # 依赖系统 TLS 库
 //! ```
 //!
+//! ## 日志
+//!
+//! 日志 / 可观测性通过 [`log`] 门面调用：`tracing` feature 开启时转发到 `tracing` 并正常记录；
+//! 关闭时（默认）所有入口都为空操作，调用方无需条件编译。日志能力由 `ring-orm-db` 的 feature
+//! 统一收口：
+//!
+//! ```text
+//! cargo add ring-orm --features tracing
+//! ```
+//!
 //! ## 线程模型
 //!
 //! 本库**不创建运行时**，也不假定任何 `Send + Sync` 约束。调用方负责建立
@@ -56,6 +66,9 @@
 #![forbid(unsafe_code)]
 
 pub use ring_orm_db::{Error, Result};
+
+/// 日志门面（`tracing` 的包装）：feature `tracing` 开启时转发到 `tracing`，关闭时为空操作。
+pub use ring_orm_db::log;
 
 /// PostgreSQL 驱动（包名 `ring-orm-postgresql`，目录 `crates/postgresql`）。
 #[cfg(feature = "postgresql")]

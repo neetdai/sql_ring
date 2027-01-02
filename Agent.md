@@ -18,10 +18,11 @@
 | 当前支持的数据库 | **PostgreSQL**（feature `postgresql`）、**MySQL**（feature `mysql`，目前只有协议层）与 **SQLite**（feature `sqlite`，目前只有数据库文件格式解析层）；均**默认关闭** |
 | 规划中的数据库 | MariaDB |
 | 代码组织 | cargo workspace：包名 `ring-orm` / `ring-orm-db` / `ring-orm-<driver>`，目录 `crates/*` |
-| 默认 feature | **空**：不开驱动、不开 TLS，全部由调用方显式选择 |
+| 默认 feature | **空**：不开驱动、不开 TLS、不开日志（`tracing`），全部由调用方显式选择 |
 | 核心红线 | **代码中不允许出现 `unsafe`** |
 | 错误库 | `thiserror` 2.0.21（库内不引入 `anyhow`） |
 | 行解码 | `serde` 1.0.229（`derive`）；模型直接 `#[derive(serde::Deserialize)]`，核心在 `row.rs` 把 `RowView` 适配为 serde map |
+| 日志门面 | `crates/db/src/log/`，始终编译；feature `tracing`（默认关闭，直接依赖 `tracing` 0.1.44）开启时转发到 `tracing` 并记录，关闭时所有入口为空操作 |
 
 ### 1.1 六条不可丢的产品目标
 
@@ -52,9 +53,9 @@ SQLite 的数据库文件格式解析层已落地；连接、连接池与 ORM �
 
 | 路径 | 实际内容 |
 | --- | --- |
-| `Cargo.toml` | 根包 `ring-orm`（门面）+ workspace 根；驱动 feature 与 TLS feature 转发；`default = []`；`[workspace.dependencies]` 统一锁定 `compio`（`default-features = false`）、`thiserror` 与 `serde`（`derive`） |
-| `src/lib.rs` | 门面：`#![forbid(unsafe_code)]`，重导出 `Error`/`Result`，按 feature 重导出 `postgresql` / `mysql` / `sqlite` 驱动 |
-| `crates/db/` | **核心层**骨架，包名 `ring-orm-db`：`src/lib.rs`（架构说明 + TLS 互斥保护）、`src/error.rs`（统一 `Error` 枚举）、`src/traits.rs`（`Driver` / `Connection` / `Executor` / `Transaction`：闭包式事务、`Connection` / `Transaction` 的 `get_mut_executor`、`Executor<'a>` 实现给连接 / 事务引用与 `fetch_cursor` 底层入口）、`src/row.rs`（`RowView` / `ValueRef` + serde 行反序列化适配，`Deserialize` / `DeserializeOwned` 来自 serde）、`src/stream.rs`（`RowCursor` / 核心 `FetchStream<Cursor, R>` / `CollectRows`，`map` 在正常与错误路径关闭游标）、`tests/traits.rs`（事务提交 / 回滚 / 错误）与 `tests/executor.rs`（`fetch_all` / `fetch_one` / `fetch_stream` / `map` / 游标关闭，含共享 mock `tests/support/`）；连接池、连接实现与行缓冲具体类型尚未实现 |
+| `Cargo.toml` | 根包 `ring-orm`（门面）+ workspace 根；驱动 feature、TLS feature 与日志 feature 转发；`default = []`；`[workspace.dependencies]` 统一锁定 `compio`（`default-features = false`）、`thiserror`、`serde`（`derive`）与 `tracing`（`default-features = false`，仅 `std`） |
+| `src/lib.rs` | 门面：`#![forbid(unsafe_code)]`，重导出 `Error`/`Result` 与 `log` 日志门面，按 feature 重导出 `postgresql` / `mysql` / `sqlite` 驱动 |
+| `crates/db/` | **核心层**骨架，包名 `ring-orm-db`：`src/lib.rs`（架构说明 + TLS 互斥保护）、`src/error.rs`（统一 `Error` 枚举）、`src/traits.rs`（`Driver` / `Connection` / `Executor` / `Transaction`：闭包式事务、`Connection` / `Transaction` 的 `get_mut_executor`、`Executor<'a>` 实现给连接 / 事务引用与 `fetch_cursor` 底层入口）、`src/row.rs`（`RowView` / `ValueRef` + serde 行反序列化适配，`Deserialize` / `DeserializeOwned` 来自 serde）、`src/stream.rs`（`RowCursor` / 核心 `FetchStream<Cursor, R>` / `CollectRows`，`map` 在正常与错误路径关闭游标）、`src/log/`（始终编译的日志门面：feature `tracing` 开启时转发到 `tracing`，关闭时为空操作；提供 trace / debug / info / warn / error 等级方法，以及连接池、心跳、主从、事务与 SQL 的结构化事件入口，不记录凭据与 SQL 参数值）、`tests/traits.rs`（事务提交 / 回滚 / 错误）、`tests/executor.rs`（`fetch_all` / `fetch_one` / `fetch_stream` / `map` / 游标关闭，含共享 mock `tests/support/`）与 `tests/log.rs`（默认 feature 下验证入口可调用，feature `tracing` 下验证事件目标 / 级别 / 字段）；连接池、连接实现与行缓冲具体类型尚未实现 |
 | `crates/postgresql/` | 包名 `ring-orm-postgresql`：`src/lib.rs`（驱动入口、重导出）、`src/proto/`（手写、sans-io、零拷贝的 PostgreSQL v3 协议层）、`tests/protocol.rs`（协议集成测试）；连接/类型/方言待实现 |
 | `crates/mysql/` | 包名 `ring-orm-mysql`：`src/lib.rs`、`src/proto/`（手写、sans-io、零拷贝的 MySQL 协议层）、`tests/`（协议集成测试）；连接/类型/方言待实现 |
 | `crates/sqlite/` | 包名 `ring-orm-sqlite`：`src/lib.rs`（`#![forbid(unsafe_code)]`）、`src/proto/`（手写、sans-io、零拷贝的 SQLite 数据库文件格式解析层：头、varint、B-tree 页/单元、溢出页、记录）、`tests/`（格式解析测试与真实 1 KiB 数据库夹具）；纯 Rust 引擎/VFS/连接/类型/方言待实现 |
@@ -140,12 +141,31 @@ SQLite 的数据库文件格式解析层已落地；连接、连接池与 ORM �
   单元测试；`MockModel` 改用 `#[derive(serde::Deserialize)]`；默认并行链接在本机曾因
   `mspdbcore.dll` 资源限制失败，单作业通过）
 
+2027-01-02 追加（日志门面 `crates/db/src/log/` 落地，feature `tracing` 默认关闭）：
+
+- `Cargo.toml`：新增 `tracing 0.1.44` workspace 依赖（关闭默认 feature，只启用 `std`）；
+  门面新增 `tracing` feature 并转发到核心层与各驱动
+- `crates/db/Cargo.toml`：`tracing = { workspace = true, optional = true }`、`tracing = ["dep:tracing"]`；
+  三个驱动只转发 `tracing = ["ring-orm-db/tracing"]`
+- `crates/db/src/log/`：**始终编译**的日志门面；开启 feature 时转发到 `tracing`，关闭时不引入
+  直接 `tracing` 依赖，所有入口为空操作（参数不格式化、不产生事件）
+  - 等级方法：`trace` / `debug` / `info` / `warn` / `error`
+  - 结构化事件：`pool`（acquire / release / create / close / timeout / exhausted / create_failed）、
+    `heartbeat`（start / success / failure）、`replica`（`Role` + selected / switched / failed）、
+    `transaction`（begin / commit / rollback / savepoint）、`sql`（start / complete / fail）
+- `cargo fmt --all -- --check`：exit 0
+- `cargo clippy --workspace --all-targets -- -D warnings` / `--features tracing`：exit 0 / exit 0
+- `cargo test --workspace`：通过（默认 feature 下 `tests/log.rs` 的 1 个可调用性测试与 `log` 模块
+  doctest 均运行）
+- `cargo test --workspace --features tracing`：通过（`tests/log.rs` 在 `tracing` 下共 7 个测试：
+  1 个等级方法测试 + 6 个结构化事件 / 耗时测试）
+
 ### 2.3 其他缺口（按需要认领，勿默默忽略）
 
 - 根目录当前没有 `README.md`；也没有 `rust-toolchain.toml`、`rustfmt.toml`。`LICENSE` 与 `.github/workflows/ci.yml` 已存在。
 - `Cargo.toml` 缺少 `license`、`repository` 字段（发布 crates.io 前必须补；`description` 已补）。
 - `Cargo.lock` 已写入 `.gitignore`，但当前仍被 Git 跟踪；是否取消跟踪待定。本仓库是供他人依赖的库，实际依赖版本应由使用方各自的 lock 决定。
-- 连接池、心跳、连接实现、方言 trait **尚未实现**；`ring-orm-db` 目前有 `src/lib.rs`、`src/error.rs`、`src/traits.rs`、`src/row.rs` 与 `src/stream.rs`（核心 trait、行视图 / serde 解码与结果流骨架）。
+- 连接池、心跳、连接实现、方言 trait **尚未实现**；`ring-orm-db` 目前有 `src/lib.rs`、`src/error.rs`、`src/traits.rs`、`src/row.rs`、`src/stream.rs` 与 `src/log/`（核心 trait、行视图 / serde 解码、结果流骨架与日志门面）。
 - SQLite 目前只有数据库文件格式解析层：纯 Rust SQL 引擎、VFS、同步执行适配、B-tree 遍历/溢出页链装配、WAL 解析、类型映射、方言与连接均未实现。
 - 包名已统一为 `ring-orm` / `ring-orm-db` / `ring-orm-postgresql` / `ring-orm-mysql` / `ring-orm-sqlite`；**新增驱动照此命名**，不再讨论改名。
 
@@ -162,7 +182,7 @@ SQLite 的数据库文件格式解析层已落地；连接、连接池与 ORM �
 | 路径 | 包名 | 职责 | 允许依赖 |
 | --- | --- | --- | --- |
 | `src/` | `ring-orm` | **门面**：重导出、`Database`/`Pool` 入口、feature 开关聚合 | `ring-orm-db` + 各驱动（feature 门控） |
-| `crates/db` | `ring-orm-db` | **核心层**：连接/语句/行/值的抽象、trait 定义、连接池、心跳、错误、方言接口 | 仅 `compio`、`thiserror`、`serde`、`bytes` 等基础设施 |
+| `crates/db` | `ring-orm-db` | **核心层**：连接/语句/行/值的抽象、trait 定义、连接池、心跳、错误、方言接口、日志门面 | 仅 `compio`、`thiserror`、`serde`、`tracing`（可选 feature）、`bytes` 等基础设施 |
 | `crates/postgresql` | `ring-orm-postgresql` | **PostgreSQL 驱动**：协议层已实现，连接/类型/方言待实现 | `ring-orm-db` + `compio` |
 | `crates/mysql` | `ring-orm-mysql` | **MySQL / MariaDB 驱动**：协议层已实现，连接/类型/方言待实现 | `ring-orm-db` + `compio` |
 | `crates/sqlite` | `ring-orm-sqlite` | **SQLite 驱动**：文件格式解析层已实现，引擎/VFS/连接待实现 | `ring-orm-db` + `compio` |
@@ -208,6 +228,7 @@ ring-orm-sqlite       ──> ring-orm                  ❌ 绝对禁止（反�
 | `value` | `Value`、`Type`、`Row`、`Column`、`Nullable` 语义 | 不得 panic |
 | `query` | 参数化查询构造、`Query`/`ToSql` 抽象 | 不得字符串拼接 |
 | `error` | `Error` 枚举（`thiserror`），`Result<T>` 别名 | 单一错误类型，禁止多套并存 |
+| `log` | 日志门面（`tracing` 的包装）：等级方法与结构化事件入口（已实现，见 5.7） | 始终编译；关闭 feature 时为空操作且不依赖 `tracing`；不得记录凭据与 SQL 参数值 |
 | `testutil`（`cfg(test)` 或特性门控） | 假时钟、临时 schema、连接夹具 | 不得污染生产依赖 |
 
 单文件建议不超过 **400 行**；超出即按职责拆分，而不是继续堆函数。
@@ -359,6 +380,26 @@ TLS 能力**只由 `ring-orm-db` 的 feature 定义**，驱动与门面只做转
 - 因此 **`--all-features` 在本仓库不可用**（它必然同时打开两者）。需要覆盖组合时用
   `--no-default-features --features rustls` / `--features native-tls`，或 `cargo hack --feature-powerset` 并排除该组合。
 - 新增驱动必须转发**同名**的两个 feature（见 8.2 第 3 条），否则调用方的 TLS 选择会静默失效。
+
+### 5.7 日志 feature 约定（已落地）
+
+日志门面（`crates/db/src/log/`）**始终编译**；日志能力开关只由 `ring-orm-db` 的 `tracing` feature
+定义，驱动与门面只做转发：
+
+| 层 | 写法 |
+| --- | --- |
+| `ring-orm-db`（`crates/db`） | `tracing = ["dep:tracing"]`；`src/log/` 入口始终存在，内部按 feature 转发到 `tracing` 或空操作 |
+| `ring-orm-postgresql` / `ring-orm-mysql` / `ring-orm-sqlite` | `tracing = ["ring-orm-db/tracing"]` |
+| `ring-orm`（门面） | `tracing = ["ring-orm-db/tracing", "ring-orm-postgresql?/tracing", "ring-orm-mysql?/tracing", "ring-orm-sqlite?/tracing"]` |
+
+- 默认关闭（`default = []`）。开启：`cargo build -p ring-orm --features tracing`。关闭时调用
+  `ring_orm::log::info(...)` 等入口**编译通过且无事发生**，调用方不需要 `#[cfg]`。
+- 入口：`ring_orm::log`（门面重导出）或 `ring_orm_db::log`。等级方法为 `trace` / `debug` /
+  `info` / `warn` / `error`；结构化事件为 `pool` / `heartbeat` / `replica` / `transaction` /
+  `sql`。target 为 `ring_orm::<组件>`（等级方法为 `ring_orm`）；结构化事件常规路径 `DEBUG`、
+  失败 / 超时 `WARN`、主从切换 `INFO`（设计文档中仍标 ❓，调整时同步模块文档与测试）。
+- 不记录密码 / 凭据；SQL 只记录文本、不记录参数值；主从地址由调用方脱敏。
+- 目前只转发到 `tracing` crate，不支持 `log` crate（设计文档待确认项）。
 
 ---
 
@@ -545,6 +586,8 @@ fn pg_url() -> Option<String> {
 | 构建（MySQL + rustls） | `cargo build -p ring-orm --features mysql,rustls` |
 | 构建（SQLite） | `cargo build -p ring-orm --features sqlite` |
 | 构建（SQLite + rustls） | `cargo build -p ring-orm --features sqlite,rustls` |
+| 构建（带日志） | `cargo build -p ring-orm --features tracing` |
+| 测试（带日志） | `cargo test --workspace --features tracing` |
 | 构建（默认：无驱动、无 TLS） | `cargo build -p ring-orm` |
 | TLS 互斥负向校验（**必须失败**） | `cargo build -p ring-orm-db --features 'native-tls,rustls'` |
 | 安全红线自查 | `git grep -n --untracked "unsafe" -- '*.rs'` |

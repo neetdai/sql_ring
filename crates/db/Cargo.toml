@@ -8,6 +8,7 @@ description = "ring-orm 核心层：连接、连接池、心跳与方言的驱�
 compio = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+tracing = { workspace = true, optional = true }
 
 [lints.cargo]
 # `compio` 目前只被 feature 转发引用，尚未出现在 Rust 代码里；
@@ -20,3 +21,5 @@ default = []
 # 纯文本连接（本地开发、unix socket、内网）不需要任何 TLS feature。
 native-tls = ["compio/native-tls"]
 rustls = ["compio/rustls"]
+# 日志门面：开启时 log 模块转发到 tracing；关闭时长与不依赖 tracing 的入口都为空操作。
+tracing = ["dep:tracing"]

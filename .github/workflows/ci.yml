@@ -24,8 +24,14 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Clippy (tracing)
+        run: cargo clippy --workspace --all-targets --features tracing -- -D warnings
+
       - name: Tests
         run: cargo test --workspace
+
+      - name: Tests (tracing)
+        run: cargo test --workspace --features tracing
 
   no-unsafe:
     name: no unsafe
