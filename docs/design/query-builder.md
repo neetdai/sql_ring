@@ -235,11 +235,11 @@ WHERE "id" > (
 | 终端 | 结果 |
 | --- | --- |
 | `fetch_all()` | `Result<Vec<User>>` |
-| `fetch_one()` | 恰好一行；0 行 → `Error::NotFound`（待新增变体） |
+| `fetch_one()` | 恰好一行；0 行 → `Error::NotFound`（已新增变体） |
 | `fetch_optional()` | `Result<Option<User>>` |
 
 - 🟡 终端在 `.bind(&pool).await` 时渲染并执行。
-- 需要新增错误变体（至少）：`EmptyInSet { field }`、`NotFound`；完整清单随实现补。
+- `NotFound` 已新增；仍待新增的错误变体（至少）：`EmptyInSet { field }`；完整清单随实现补。
 - ❓ 是否提供 `count()` / `exists()` / `delete()` / `update()` / `select for update`：见 [model-crud.md](model-crud.md)。
 
 ## 6. 安全性

@@ -144,8 +144,8 @@ impl<D> Drop for Connection<D> {
 - 闭包返回 `Ok(T)` → 提交事务并返回 `Ok(T)`；
 - 闭包返回 `Err(E)` → 回滚事务并返回 `Err(E)`；
 - 开启事务 / 提交 / 回滚本身的错误向上传播；
-- 闭包参数是 `&mut Self::Transaction<'a>`；事务句柄持有连接借用并实现 `Executor`，其生命周期与
-  开启它的连接借用绑定，**不能跨线程使用**（`!Send`）；
+- 闭包参数是 `&mut Self::Transaction<'a>`；事务句柄持有连接借用，`&mut Transaction` 实现
+  `Executor`，其生命周期与开启它的连接借用绑定，**不能跨线程使用**（`!Send`）；
 - 用户拿不到事务的所有权；`Transaction::commit(self)` / `rollback(self)` 按值消费句柄，不能从
   闭包参数手动调用；
 - 闭包直接包含事务上下文（guard 的职责），`begin_transaction` / `transaction` 不返回单独的 guard；

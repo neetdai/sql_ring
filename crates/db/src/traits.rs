@@ -3,24 +3,28 @@
 //! 本模块定义驱动必须实现的最小接口：
 //!
 //! - [`Driver`]：驱动 / 方言类型，负责关联连接、配置、语句与行类型，并建立连接；
-//! - [`Connection`]：单条连接的**生命周期**能力与闭包式事务入口；
-//! - [`Executor`]：执行一条已渲染语句并返回原始行流的能力；
+//! - [`Connection`]：单条连接的**生命周期**能力、闭包式事务入口与执行器入口；
+//! - [`Executor`]：在连接 / 事务借用的生命周期内执行查询，并返回全部行、首行或结果流；
 //! - [`Transaction`]：事务句柄，持有 `&'a mut Connection`，由
 //!   [`Connection::begin_transaction`] 的闭包使用，闭包返回时由核心层统一提交或回滚。
 //!
 //! # 当前版本的选择
 //!
-//! 设计文档中这些 trait 的具体签名仍标为待确认；本文件是收敛过程中的第一版骨架：
-//!
-//! - 连接相关类型（`Statement` / `Params` / `Row` / `FetchStream`）放在 [`Driver`] 上，
-//!   这样 [`Connection`] 保持“只描述生命周期”，同时 [`Executor`] 仍然通过连接类型
-//!   `T` 取得驱动自己的执行类型；
-//! - [`Executor`] 的借用生命周期放在 `execute` 方法上，返回的行流不能比该借用活得更久；
-//!   `T` 是连接类型（见 `docs/design/core-traits.md`）。不把 `'a` 放在 trait 上，事务才能
-//!   以任意短借用实现 [`Executor`] 并在闭包中执行；
+//! - 连接相关类型（`Statement` / `Params` / `Row`）放在 [`Driver`] 上；`Row` 实现
+//!   [`RowView`]。原始行游标由驱动通过 [`Executor::fetch_cursor`] 提供，核心层不再在
+//!   [`Driver`] 上保存 `FetchStream<'a>` 关联类型。
+//! - [`Executor`] 的 `'a` 是**本次连接 / 事务借用的生命周期**。它实现给
+//!   `&'a mut Connection`、`&'a mut Transaction` 这类引用；方法消费 `self`，因此结果流可以
+//!   把游标和连接借用一起带走，直到流被消费或关闭。
+//! - [`Connection::get_mut_executor`] / [`Transaction::get_mut_executor`] 返回 `&mut Self`；
+//!   实现者必须为 `&'a mut Self` 实现 [`Executor`]（具体为
+//!   `Executor<'a, Connection = Self>`；事务闭包拿到的 `&mut Transaction` 同样应实现
+//!   `Executor`）。
+//! - 行解码使用核心的 [`Deserialize`] / [`RowView`]；`fetch_all` / `fetch_one` /
+//!   `fetch_stream` 由 [`Executor`] 的默认实现统一驱动游标关闭。
 //! - 事务只通过 [`Connection::begin_transaction`] 使用：用户拿到的是闭包参数
 //!   `&mut Self::Transaction<'a>`，拿不到事务的所有权；[`Transaction::commit`] /
-//!   [`Transaction::rollback`] 消费 `self`，因此无法从这个 `&mut` 手动调用；
+//!   [`Transaction::rollback`] 消费 `self`，因此无法从这个 `&mut` 手动调用。
 //! - 所有 future 都不要求 `Send`，与 compio 的 thread-per-core 模型一致。
 //!
 //! # 线程模型
@@ -32,6 +36,8 @@
 // 手写 Future；该 lint 针对的是“无法在 trait 中表达 Send 约束”，这里不受影响。
 #![allow(async_fn_in_trait)]
 
+use crate::row::{Deserialize, RowView};
+use crate::stream::{CollectRows, FetchStream, RowCursor};
 use crate::{Error, Result};
 
 /// 驱动 / 方言类型。
@@ -46,8 +52,7 @@ use crate::{Error, Result};
 /// - [`Self::Config`]：驱动的连接配置（地址、认证、TLS、SQLite 文件路径与 PRAGMA 等）；
 /// - [`Self::Dialect`]：该数据库的方言类型；`Dialect` trait 落地后再补上约束；
 /// - [`Self::Statement`] / [`Self::Params`]：执行器接受的已渲染语句与绑定参数；
-/// - [`Self::Row`]：绑定了行缓冲生命周期的原始行视图；
-/// - [`Self::FetchStream`]：在连接上逐行获取结果的游标流。
+/// - [`Self::Row`]：原始行视图，实现 [`RowView`]，可借用驱动行缓冲的生命周期。
 pub trait Driver: Sized {
     /// 该驱动创建并管理的连接类型。
     type Connection: Connection<Driver = Self>;
@@ -69,13 +74,8 @@ pub trait Driver: Sized {
     /// 一条语句的绑定参数集合。
     type Params<'a>;
 
-    /// 原始行视图；它借用行数据缓冲，不拥有数据。
-    type Row<'a>;
-
-    /// 游标流：逐行产生 [`Self::Row`] 的结果集游标。
-    ///
-    /// 流的生命周期绑定本次执行对执行器的借用。
-    type FetchStream<'a>;
+    /// 原始行视图；它借用行数据缓冲，不拥有数据，并实现 [`RowView`]。
+    type Row<'a>: RowView;
 
     /// 建立一条新连接。
     ///
@@ -90,8 +90,9 @@ pub trait Driver: Sized {
 
 /// 一条数据库连接的**生命周期**能力。
 ///
-/// 查询与结果获取通过 [`Executor`] 完成，不在本 trait 上暴露；这样连接对象既能被
-/// 连接池管理，也不会把某个数据库的执行模型塞进生命周期 trait。
+/// 查询与结果获取通过 [`Executor`] 完成：调用 [`Self::get_mut_executor`] 取得借用本连接的
+/// 执行器，再调用 `fetch_all` / `fetch_one` / `fetch_stream`。连接对象本身不实现
+/// [`Executor`]，从而不把某个数据库的执行模型塞进生命周期 trait。
 ///
 /// # 线程模型
 ///
@@ -145,6 +146,22 @@ pub trait Connection: Sized {
     /// 关闭消息发送失败时返回错误；调用方仍需确保底层资源被释放。
     async fn close(&mut self) -> Result<()>;
 
+    /// 取得借用本连接的执行器。
+    ///
+    /// 返回的就是 `&mut Self`；实现者必须为 `&'a mut Self` 实现
+    /// [`Executor`]（`Connection = Self`）。调用方随后可以调用
+    /// `fetch_all` / `fetch_one` / `fetch_stream`，例如：
+    /// `connection.get_mut_executor().fetch_all::<Vec<User>>(statement, params).await?`。
+    ///
+    /// 返回的引用借用 `self`；`fetch_stream` 返回的流会把该借用继续带在游标里，流存活期间
+    /// 连接不能被再次使用。
+    fn get_mut_executor<'a>(&'a mut self) -> &'a mut Self
+    where
+        &'a mut Self: Executor<'a, Connection = Self>,
+    {
+        self
+    }
+
     /// 在闭包中执行一个事务，并自动提交或回滚。
     ///
     /// 本方法先通过 [`Transaction::begin`] 开启事务，再把事务的 `&mut` 借用交给闭包：
@@ -158,6 +175,10 @@ pub trait Connection: Sized {
     /// [`Transaction::commit`] 与 [`Transaction::rollback`] 都以 `self` 为参数，因此无法
     /// 从闭包参数上手动调用。事务结束后连接恢复可用。
     ///
+    /// 实现类型还必须为 `&'b mut Self::Transaction<'a>` 实现
+    /// [`Executor`]（`Connection = Self`）；闭包内的 `&mut Transaction` 才能调用
+    /// `fetch_all` 等查询方法。
+    ///
     /// 闭包必须是 async 闭包（例如 `async |tx| { ... }`），并返回 `Result<T, E>`；`E` 需满足
     /// `From<Error>`。若 `E` 无法从 `?` 与返回值唯一推断，请给闭包写明返回类型，例如
     /// `async |tx| -> Result<T, MyError> { ... }`。
@@ -165,7 +186,7 @@ pub trait Connection: Sized {
     /// # 返回值的借用
     ///
     /// 闭包返回的 `T` 不能借用事务内部数据（例如直接返回 `FetchStream<'b>`）；事务在闭包
-    /// 返回后立即提交或回滚。需要带出结果时，应在闭包内把结果消费/收集成所有权类型。
+    /// 返回后立即提交或回滚。需要带出结果时，应在闭包内把结果消费 / 收集成所有权类型。
     ///
     /// # Errors
     ///
@@ -202,37 +223,151 @@ pub trait Connection: Sized {
     }
 }
 
-/// 能执行一条已渲染语句的执行器。
+/// 执行查询并把结果解码为业务类型。
 ///
-/// 实现者包括连接、`PoolConnection`、连接池与事务上下文；它们对外表现等价，区别只在
-/// 连接如何获取、事务状态如何维护。
+/// [`Executor`] 实现给借用了连接 / 事务的引用：`&'a mut Connection`、
+/// `&'a mut Transaction` 等。`'a` 是本次连接 / 事务借用的生命周期；每个方法消费 `self`，
+/// 因此 future 和结果流可以把该借用的所有权带进游标，直到结果被消费或流被关闭。
+///
+/// 实现者必须提供 [`Executor::fetch_cursor`]（驱动侧原始游标）；其余方法由默认实现完成，
+/// 并在正常 / 错误路径统一关闭游标。
 ///
 /// # 类型参数
 ///
-/// - `T`：底层连接类型。`Connection` 以自身作为 `T`，`PoolConnection` 使用其管理的
-///   连接类型，而不是 `PoolConnection` 本身。
-///
-/// `execute` 的借用生命周期是方法级的 `'a`；返回的行流不能比这次借用活得更久。这样
-/// 持有 `&'a mut Connection` 的事务类型也可以实现 [`Executor`]。
+/// - `'a`：连接 / 事务借用的生命周期；
+/// - [`Self::Connection`]：底层连接类型，用于取得 Driver 的 Statement / Params 类型；
+/// - [`Self::Cursor`]：驱动实现的原始行游标。
 ///
 /// # 线程模型
 ///
-/// 不要求 `Send`；行流同样只在当前线程上使用。
-pub trait Executor<T: Connection> {
-    /// 执行一条已渲染语句，返回逐行获取结果的游标流。
+/// 不要求 `Send`；结果流同样只在当前线程上使用。
+pub trait Executor<'a>: Sized {
+    /// 底层连接类型。
+    type Connection: Connection;
+
+    /// 驱动实现的原始行游标。
+    type Cursor: RowCursor + 'a;
+
+    /// 开始一次执行并返回原始游标。
     ///
-    /// 语句的 SQL 只能来自编译期元数据（查询构建器或 `#[Query]` 字面量）；参数由
-    /// `params` 携带并按方言绑定，不在本层拼接字符串。
+    /// 这是驱动侧的底层入口；用户通常调用 [`Self::fetch_all`]、[`Self::fetch_one`] 或
+    /// [`Self::fetch_stream`]。
     ///
     /// # Errors
     ///
-    /// 语句无法发送、数据库返回错误、连接已损坏或参数绑定失败时返回错误。若错误
-    /// 使连接进入不可用状态，调用方必须丢弃连接而不是归还池中。
-    async fn execute<'a>(
-        &'a mut self,
-        statement: <<T as Connection>::Driver as Driver>::Statement<'a>,
-        params: <<T as Connection>::Driver as Driver>::Params<'a>,
-    ) -> Result<<<T as Connection>::Driver as Driver>::FetchStream<'a>>;
+    /// 语句无法发送、数据库返回错误、连接已损坏或参数绑定失败时返回错误。若错误使连接
+    /// 进入不可用状态，调用方必须丢弃连接而不是归还池中。
+    async fn fetch_cursor<'q>(
+        self,
+        statement: <<Self::Connection as Connection>::Driver as Driver>::Statement<'q>,
+        params: <<Self::Connection as Connection>::Driver as Driver>::Params<'q>,
+    ) -> Result<Self::Cursor>;
+
+    /// 取回本次执行的全部行。
+    ///
+    /// 泛型参数 `O` 是输出容器，例如 `fetch_all::<Vec<User>>(...)` 返回 `Vec<User>`；
+    /// 目前 `Vec<T>` 实现了 [`CollectRows`]。游标会在成功以及读取 / 解码失败时关闭。
+    ///
+    /// # Errors
+    ///
+    /// - 开始执行失败时返回错误；
+    /// - 读取或解码某一行失败时返回该错误（仍会尝试关闭游标）；
+    /// - 游标关闭失败时返回关闭错误。
+    async fn fetch_all<'q, O>(
+        self,
+        statement: <<Self::Connection as Connection>::Driver as Driver>::Statement<'q>,
+        params: <<Self::Connection as Connection>::Driver as Driver>::Params<'q>,
+    ) -> Result<O>
+    where
+        O: CollectRows,
+    {
+        let mut cursor = self.fetch_cursor(statement, params).await?;
+        let mut rows = Vec::new();
+        let result: Result<()> = loop {
+            match cursor.next().await {
+                Ok(Some(raw)) => match O::Row::deserialize(&raw) {
+                    Ok(row) => rows.push(row),
+                    Err(error) => break Err(error),
+                },
+                Ok(None) => break Ok(()),
+                Err(error) => break Err(error),
+            }
+        };
+
+        let closed = cursor.close().await;
+        match result {
+            Ok(()) => {
+                closed?;
+                Ok(O::from_rows(rows))
+            }
+            Err(error) => {
+                let _ = closed;
+                Err(error)
+            }
+        }
+    }
+
+    /// 取回本次执行的第一行并关闭游标。
+    ///
+    /// 读取到第一行后立即关闭游标，后续行被丢弃。0 行返回 [`Error::NotFound`]。
+    ///
+    /// # Errors
+    ///
+    /// - 开始执行失败时返回错误；
+    /// - 0 行时返回 [`Error::NotFound`]；
+    /// - 第一行解码失败时返回解码错误（仍会尝试关闭游标）；
+    /// - 游标关闭失败时返回关闭错误。
+    async fn fetch_one<'q, R>(
+        self,
+        statement: <<Self::Connection as Connection>::Driver as Driver>::Statement<'q>,
+        params: <<Self::Connection as Connection>::Driver as Driver>::Params<'q>,
+    ) -> Result<R>
+    where
+        R: for<'row> Deserialize<'row>,
+    {
+        let mut cursor = self.fetch_cursor(statement, params).await?;
+        let result = {
+            let next = cursor.next().await;
+            match next {
+                Ok(Some(raw)) => R::deserialize(&raw),
+                Ok(None) => Err(Error::NotFound),
+                Err(error) => Err(error),
+            }
+        };
+
+        let closed = cursor.close().await;
+        match result {
+            Ok(row) => {
+                closed?;
+                Ok(row)
+            }
+            Err(error) => {
+                let _ = closed;
+                Err(error)
+            }
+        }
+    }
+
+    /// 执行查询并返回逐行解码的结果流。
+    ///
+    /// 返回的 [`FetchStream`] 拥有游标；流存活期间连接仍被借用。使用
+    /// [`FetchStream::map`] 或 `next` + `close` 消费；流正常结束或闭包返回错误时，`map`
+    /// 会在返回前关闭游标。
+    ///
+    /// # Errors
+    ///
+    /// 开始执行失败时返回错误；游标的读取 / 解码 / 关闭错误在消费流时返回。
+    async fn fetch_stream<'q, R>(
+        self,
+        statement: <<Self::Connection as Connection>::Driver as Driver>::Statement<'q>,
+        params: <<Self::Connection as Connection>::Driver as Driver>::Params<'q>,
+    ) -> Result<FetchStream<Self::Cursor, R>>
+    where
+        R: for<'row> Deserialize<'row>,
+    {
+        let cursor = self.fetch_cursor(statement, params).await?;
+        Ok(FetchStream::new(cursor))
+    }
 }
 
 /// 一个已开启的事务句柄。
@@ -246,15 +381,29 @@ pub trait Executor<T: Connection> {
 ///
 /// # 实现要求
 ///
-/// 实现类型必须持有 [`Transaction::begin`] 传入的 `&'a mut Self::Connection`，并把
-/// 字段对用户隐藏；否则用户可能绕过闭包的事务生命周期。
+/// - 实现类型必须持有 [`Transaction::begin`] 传入的 `&'a mut Self::Connection`，并把
+///   字段对用户隐藏；否则用户可能绕过闭包的事务生命周期；
+/// - 必须为 `&'b mut Self` 实现 [`Executor`]（`Connection = Self::Connection`），这样
+///   闭包参数 `&mut Transaction` 才能调用 `fetch_all` 等查询方法。
 ///
 /// # 线程模型
 ///
 /// 不要求 `Send`，事务与开启它的连接留在同一线程上。
-pub trait Transaction<'a>: Executor<Self::Connection> + Sized {
+pub trait Transaction<'a>: Sized {
     /// 事务所属的连接类型。
     type Connection: Connection;
+
+    /// 取得借用本事务的执行器。
+    ///
+    /// 返回的就是 `&mut Self`；用于在事务闭包内连续执行多条查询。每次调用都会重新借用
+    /// 事务，因此不会把闭包参数 `&mut Transaction` 移动走。实现者必须为 `&'a mut Self`
+    /// 实现 [`Executor`]（`Connection = Self::Connection`）。
+    fn get_mut_executor<'b>(&'b mut self) -> &'b mut Self
+    where
+        &'b mut Self: Executor<'b, Connection = Self::Connection>,
+    {
+        self
+    }
 
     /// 在连接上开启事务并返回事务句柄。
     ///

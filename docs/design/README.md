@@ -47,9 +47,11 @@
   连接以 RAII guard `PoolConnection<D>` 暴露，`Drop` 同步归还到池中或关闭底层连接
   （见 [core-pool.md](core-pool.md)）。
 - ✅ **核心 trait 分层**：`Pool<D>` / `PoolConnection<D>` 是核心具体类型；`Executor` /
-  `Transaction` 是 trait；`Executor<T>` 的 `T` 是连接类型（借用生命周期在 `execute` 方法上）；
-  执行结果是原始行视图（生命周期用 GAT 表达），业务模型通过 `Deserialize` 转换；游标中断由
-  `FetchStream::abort` 负责（见 [core-traits.md](core-traits.md)）。
+  `Transaction` 是 trait；`Executor<'a>` 实现给 `&'a mut Connection` / `&'a mut Transaction`
+  等引用（`get_mut_executor()` 返回 `&mut Self`），方法消费 `self`，结果流是核心
+  `FetchStream<Cursor, R>`；执行结果是原始行视图（`RowCursor::Row<'a>` 用 GAT 表达），业务
+  模型通过 `Deserialize<'row>` 转换；游标中断由 `FetchStream::abort` / `close` 负责
+  （见 [core-traits.md](core-traits.md)）。
 - ✅ **行解码**：`#[derive(Model)]` 与 `#[Query]` 共用行解码 trait `Deserialize<'row>`
   （取代早期文档中的 `FromRow`），支持零拷贝借用行缓冲；`#[Query]` 函数支持泛型返回
   `T: Deserialize<'_>`。行映射按**列名**匹配字段（`#[column]` 名优先，否则字段名），目标结构体
@@ -84,6 +86,6 @@
     （见 [core-pool.md](core-pool.md)）。
 14. ❓ PostgreSQL 客户端细节：认证 / TLS / `sslmode` / 结果格式 / 语句缓存 / v1 类型覆盖 / 通知处理等
     （见 [postgresql-client.md](postgresql-client.md)）。
-15. ❓ 核心 trait 具体签名与执行模型：`Executor` / `FetchStream` 的 GAT 与生命周期、公共行视图
-    抽象、`Statement` / 参数 / 方言、`FetchStream::abort` 语义等
-    （见 [core-traits.md](core-traits.md)）。
+15. ❓ 核心 trait 具体签名与执行模型：`PoolConnection` 的 `Executor` 实现、`RowView` /
+    `Deserialize<'row>` 的零拷贝边界、`Statement` / 参数 / 方言、`FetchStream::abort` 的
+    取消语义等（见 [core-traits.md](core-traits.md)）。

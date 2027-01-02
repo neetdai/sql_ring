@@ -86,6 +86,7 @@
 | `ping` | 驱动最轻量的健康检查；PostgreSQL 可以是 `SELECT 1`，MySQL 是 `COM_PING`，SQLite 可以是本地轻量语句或无网络往返的检查 |
 | `reset` | 归还连接前清理会话状态；具体清理内容由驱动定义（事务回滚、语句缓存、PRAGMA 等） |
 | `is_usable` | 同步判断传输/协议/文件句柄是否已损坏；损坏的连接绝不再回流 |
+| `get_mut_executor` | 返回借用连接的执行器 `&mut Self`；`&mut Self` 实现 `Executor<'a>` |
 | `begin_transaction` | 闭包式事务入口：开启事务、执行闭包、按返回的 `Result` 提交或回滚；不向用户暴露裸的 `begin` / `commit` / `rollback` |
 | `close` | 优雅关闭连接；是否需要异步协议告别由驱动决定 |
 
@@ -99,16 +100,21 @@
 
 ### 3.3 `Executor` 🟡
 
-`Executor` 是“能执行一条已渲染语句”的抽象，由以下类型共同实现：
+`Executor<'a>` 是“能执行查询并取回结果”的抽象，实现给借用连接 / 事务的引用：
 
-- `Pool<D>`；
-- `PoolConnection<D>`；
-- `Connection`（各驱动的连接类型）；
-- `Connection::Transaction<'a>`（事务句柄，借用连接并实现 `Executor`）。
+- `&'a mut Connection`（各驱动的连接类型；通过 `Connection::get_mut_executor()` 取得）；
+- `&'a mut Connection::Transaction<'a>`（事务句柄的引用）；
+- 后续的 `PoolConnection<D>` / `Pool<D>`（按同一语义实现，待实现）。
+
+`Executor<'a>` 的 `'a` 是连接 / 事务借用的生命周期；`fetch_all` / `fetch_one` /
+`fetch_stream` 消费 `self`（即该引用），因此结果流可以把连接借用带进游标。`Executor` 本身
+不再把 `FetchStream<'a>` 作为驱动关联类型：结果流由核心具体类型 `FetchStream<Cursor, R>`
+表示，驱动只实现 `RowCursor` 与 `fetch_cursor`。
 
 职责：
 
-- 接收经过 `Dialect` 渲染的 SQL 与绑定参数，执行后返回行结果或受影响行数；
+- 接收经过 `Dialect` 渲染的 SQL 与绑定参数，按调用方选择的 `Row` / 输出容器返回全部行、
+  首行或结果流；
 - 负责把驱动内部的语句准备/缓存（PostgreSQL 的 Parse/Bind、MySQL 的 prepared statement、SQLite 的预编译语句）
   隐藏在驱动实现中，不要求每次执行都发生网络往返；
 - 让查询构建器与 `#[Query]` 不依赖具体是池、连接还是事务，只依赖 `Executor`。
@@ -121,8 +127,10 @@
 - 事务生命周期由闭包式 `Connection::begin_transaction` 控制（✅，2027-01-01 调整；
   `PoolConnection::transaction` 后续以相同语义转发，见 [core-pool.md](core-pool.md)）；
   不向用户暴露 `begin` / `commit` / `rollback`。
-- 事务句柄是 `Connection::Transaction<'a>`，持有开启它的连接借用并实现 `Executor`，供闭包内
-  查询使用；用户只拿到 `&mut`，不能手动提交或回滚。
+- 事务句柄是 `Connection::Transaction<'a>`，持有开启它的连接借用；`&mut Transaction` 实现
+  `Executor`，供闭包内查询使用。用户只拿到 `&mut`，不能手动提交或回滚。
+- `Transaction::get_mut_executor()` 返回 `&mut Transaction`，用于在同一事务闭包内连续执行
+  多条查询。
 - `Transaction::begin` / `commit` / `rollback` 的底层 SQL 与错误处理由驱动负责：
   PostgreSQL/MySQL 使用各自的事务语句；SQLite 需要映射到 `BEGIN DEFERRED / IMMEDIATE / EXCLUSIVE` 等模式。
 - 若将来支持隔离级别、只读事务或 savepoint，应通过驱动能力/方言映射，不能把 PostgreSQL 的
@@ -159,33 +167,35 @@ PostgreSQL/MySQL 的协议层已经提供零拷贝的借用视图：`DataRow` / 
 
 ### 4.2 建议模型 🟡
 
-连接层返回**拥有缓冲的行集**，行视图借用该行集：
+驱动通过 `RowCursor::Row<'a>` 暴露原始行视图；trait 层当前已落地 `RowView` / `ValueRef` /
+`Deserialize<'row>`：
 
 ```text
 执行查询
    │
    ▼
-RowSet（拥有连续缓冲或分块缓冲）
-   │  rows()
+RowCursor::Row<'a>: RowView（借用或拥有稳定行缓冲）
+   │  get() -> ValueRef<'_>
    ▼
-RowRef<'row>（借用 RowSet 缓冲）
-   │  Deserialize<'row>
+Deserialize<'row>
    ▼
 T 或 Vec<T>（由调用方/ORM 决定所有权）
 ```
 
-- `RowSet` 拥有本次查询的行缓冲；它的生命周期不依赖连接对象，也不依赖下一次网络读取。
-- `RowSet::rows()` 返回受 `&self` 约束的 `RowRef<'row>`，字段借用自 `RowSet`。
-- `Deserialize<'row>` 的实现按列名/列索引从 `RowRef` 读取；需要所有权的类型自行复制，借用的类型在
-  `RowSet` 存活期间有效。
-- `fetch_all<T>` 在 `RowSet` 释放前把每行解码成拥有所有权的 `T`；如果 `T` 自身带借用生命周期，
-  该生命周期必须与一个拥有缓冲的对象绑定，不能从 async 函数返回只借用局部 `RowSet` 的类型。具体形态待确认。
-- PostgreSQL/MySQL 可以把协议层解析出的行数据放入 `RowSet` 拥有的缓冲；协议层的借用视图保持不变。
-- SQLite 工作线程把结果写入 `RowSet` 拥有的缓冲，再交回调用方线程；引擎到该缓冲有一次边界搬运，
-  之后的 `Deserialize` 仍然在行缓冲上零拷贝解码。
+- 行视图的借用生命周期用 GAT（`RowCursor::Row<'a>`）表达；`Deserialize<'row>` 绑定行缓冲的
+  借用生命周期。
+- 连接层可以让 `RowSet` 拥有连续 / 分块缓冲，并让 `RowRef<'row>` 实现 `RowView`；`RowSet`
+  不依赖连接对象，也不依赖下一次网络读取（具体类型待实现）。
+- `fetch_all` / `fetch_one` 当前把每行解码成拥有所有权的 `T`；借用型模型的生命周期必须与一个
+  拥有缓冲的对象绑定，具体形态待确认。
+- `fetch_stream` 返回的核心 `FetchStream` 逐行解码为拥有的 `T`；原始 `Row` 视图只在 `next`
+  调用期间存活。
+- PostgreSQL/MySQL 可以把协议层解析出的行数据放入驱动拥有的缓冲；SQLite 工作线程把结果写入
+  驱动拥有的缓冲，再交回调用方线程；引擎到该缓冲有一次边界搬运，之后的 `Deserialize` 仍然在
+  行缓冲上解码。
 
-如果未来支持流式结果，应以“拥有缓冲的批次（batch）”为单位返回，批次由调用方消费并释放；
-不能直接把连接内部缓冲借给用户跨越 `await` 持有。
+如果未来支持批次流式结果，应以“拥有缓冲的批次（batch）”为单位返回，批次由调用方消费并释放；
+不能直接把连接内部临时缓冲借给用户跨越 `await` 持有。
 
 ## 5. 方言、能力与错误
 

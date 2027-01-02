@@ -17,8 +17,8 @@
 //!
 //! ## 当前状态
 //!
-//! 脚手架阶段：错误类型与核心 trait 已定义，连接池与连接实现尚未实现。
-//! 公开 API 会随后续提交持续扩张，因此这里导出的类型都标注了 `#[non_exhaustive]`。
+//! 脚手架阶段：错误类型、核心 trait、行视图 / 解码与结果流已定义，连接池与连接实现尚未实现。
+//! 影响可扩展性的公开枚举（如 [`Error`] / [`ValueRef`]）标注了 `#[non_exhaustive]`。
 //!
 //! ## TLS 后端
 //!
@@ -50,9 +50,13 @@
 #![forbid(unsafe_code)]
 
 pub mod error;
+pub mod row;
+pub mod stream;
 pub mod traits;
 
 pub use error::{Error, Result};
+pub use row::{Deserialize, RowView, ValueRef};
+pub use stream::{CollectRows, FetchStream, RowCursor};
 pub use traits::{Connection, Driver, Executor, Transaction};
 
 // TLS 后端必须唯一：两者同开会让构建膨胀，且"实际生效的是哪个"不可预期。
