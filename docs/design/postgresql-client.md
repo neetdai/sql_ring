@@ -15,7 +15,8 @@
 - 协议层**手写实现**（PostgreSQL 以及后续 MySQL / SQLite 等均如此），不复用 `postgres-protocol` /
   `postgres-types` 等第三方协议或类型库。
 - 协议层是 **sans-io + 零拷贝** 的，并且与 IO 层分开实现，详见 [protocol.md](protocol.md)。
-- 类型映射与行解码同样自研；行解码 trait 为 `Deserialize<'row>`（见 [query-attribute.md](query-attribute.md)）。
+- 类型映射自研；行解码使用 serde 的 `Deserialize`，核心在 `row.rs` 把 `RowView` 适配为
+  serde map（见 [query-attribute.md](query-attribute.md)）。
 - IO 层基于 compio 完成式读写，缓冲按值传入并随 `BufResult` 返回。
 
 ## 2. 已识别的必要组件

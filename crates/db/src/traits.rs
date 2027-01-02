@@ -20,8 +20,10 @@
 //!   实现者必须为 `&'a mut Self` 实现 [`Executor`]（具体为
 //!   `Executor<'a, Connection = Self>`；事务闭包拿到的 `&mut Transaction` 同样应实现
 //!   `Executor`）。
-//! - 行解码使用核心的 [`Deserialize`] / [`RowView`]；`fetch_all` / `fetch_one` /
-//!   `fetch_stream` 由 [`Executor`] 的默认实现统一驱动游标关闭。
+//! - 行解码使用 serde 的 `Deserialize`（业务类型可 `#[derive(serde::Deserialize)]`）：
+//!   驱动原始行实现 [`RowView`]，核心把行适配为 serde map；`fetch_*` 的目标类型要求
+//!   `DeserializeOwned`。`fetch_all` / `fetch_one` / `fetch_stream` 由 [`Executor`] 的默认
+//!   实现统一驱动游标关闭。
 //! - 事务只通过 [`Connection::begin_transaction`] 使用：用户拿到的是闭包参数
 //!   `&mut Self::Transaction<'a>`，拿不到事务的所有权；[`Transaction::commit`] /
 //!   [`Transaction::rollback`] 消费 `self`，因此无法从这个 `&mut` 手动调用。
@@ -36,7 +38,9 @@
 // 手写 Future；该 lint 针对的是“无法在 trait 中表达 Send 约束”，这里不受影响。
 #![allow(async_fn_in_trait)]
 
-use crate::row::{Deserialize, RowView};
+use serde::de::DeserializeOwned;
+
+use crate::row::{RowView, from_row};
 use crate::stream::{CollectRows, FetchStream, RowCursor};
 use crate::{Error, Result};
 
@@ -285,10 +289,13 @@ pub trait Executor<'a>: Sized {
         let mut rows = Vec::new();
         let result: Result<()> = loop {
             match cursor.next().await {
-                Ok(Some(raw)) => match O::Row::deserialize(&raw) {
-                    Ok(row) => rows.push(row),
-                    Err(error) => break Err(error),
-                },
+                Ok(Some(raw)) => {
+                    let decoded: Result<O::Row> = from_row(&raw);
+                    match decoded {
+                        Ok(row) => rows.push(row),
+                        Err(error) => break Err(error),
+                    }
+                }
                 Ok(None) => break Ok(()),
                 Err(error) => break Err(error),
             }
@@ -323,13 +330,16 @@ pub trait Executor<'a>: Sized {
         params: <<Self::Connection as Connection>::Driver as Driver>::Params<'q>,
     ) -> Result<R>
     where
-        R: for<'row> Deserialize<'row>,
+        R: DeserializeOwned,
     {
         let mut cursor = self.fetch_cursor(statement, params).await?;
         let result = {
             let next = cursor.next().await;
             match next {
-                Ok(Some(raw)) => R::deserialize(&raw),
+                Ok(Some(raw)) => {
+                    let decoded: Result<R> = from_row(&raw);
+                    decoded
+                }
                 Ok(None) => Err(Error::NotFound),
                 Err(error) => Err(error),
             }
@@ -363,7 +373,7 @@ pub trait Executor<'a>: Sized {
         params: <<Self::Connection as Connection>::Driver as Driver>::Params<'q>,
     ) -> Result<FetchStream<Self::Cursor, R>>
     where
-        R: for<'row> Deserialize<'row>,
+        R: DeserializeOwned,
     {
         let cursor = self.fetch_cursor(statement, params).await?;
         Ok(FetchStream::new(cursor))

@@ -6,6 +6,7 @@ description = "ring-orm 核心层：连接、连接池、心跳与方言的驱�
 
 [dependencies]
 compio = { workspace = true }
+serde = { workspace = true }
 thiserror = { workspace = true }
 
 [lints.cargo]

@@ -16,7 +16,13 @@ fn fetch_all_returns_rows_and_closes_cursor() {
             .get_mut_executor()
             .fetch_all::<Vec<MockModel>>(MockStatement, MockParams)
             .await?;
-        assert_eq!(rows, vec![MockModel("a".into()), MockModel("b".into())]);
+        assert_eq!(
+            rows,
+            vec![
+                MockModel { value: "a".into() },
+                MockModel { value: "b".into() }
+            ]
+        );
         assert_eq!(connection.state.cursors_closed, 1);
         Ok::<(), Error>(())
     })
@@ -32,7 +38,7 @@ fn fetch_all_closes_cursor_when_decoding_fails() {
             .get_mut_executor()
             .fetch_all::<Vec<RejectingModel>>(MockStatement, MockParams)
             .await;
-        assert!(matches!(result, Err(Error::TypeMismatch { .. })));
+        assert!(matches!(result, Err(Error::Decode(_))));
         assert_eq!(connection.state.cursors_closed, 1);
         Ok::<(), Error>(())
     })
@@ -48,7 +54,12 @@ fn fetch_one_returns_the_first_row_and_closes_cursor() {
             .get_mut_executor()
             .fetch_one::<MockModel>(MockStatement, MockParams)
             .await?;
-        assert_eq!(row, MockModel("first".into()));
+        assert_eq!(
+            row,
+            MockModel {
+                value: "first".into()
+            }
+        );
         assert_eq!(connection.state.cursors_closed, 1);
         Ok::<(), Error>(())
     })
@@ -80,7 +91,7 @@ fn fetch_stream_map_processes_rows_and_closes_cursor() {
             .fetch_stream::<MockModel>(MockStatement, MockParams)
             .await?;
         let mapped = stream
-            .map(async |row| -> Result<String, Error> { Ok(row.0.to_uppercase()) })
+            .map(async |row| -> Result<String, Error> { Ok(row.value.to_uppercase()) })
             .await?;
         assert_eq!(mapped, vec!["A".to_string(), "B".to_string()]);
         assert_eq!(connection.state.cursors_closed, 1);
@@ -100,7 +111,7 @@ fn fetch_stream_map_closes_cursor_when_the_closure_fails() {
             .await?;
         let result = stream
             .map(async |row| -> Result<(), Error> {
-                if row.0 == "b" {
+                if row.value == "b" {
                     Err(Error::Database {
                         code: None,
                         message: "boom".into(),
@@ -127,7 +138,7 @@ fn fetch_stream_can_be_consumed_manually_and_closed() {
             .fetch_stream::<MockModel>(MockStatement, MockParams)
             .await?;
         let first = stream.next().await?;
-        assert_eq!(first, Some(MockModel("a".into())));
+        assert_eq!(first, Some(MockModel { value: "a".into() }));
         assert_eq!(stream.next().await?, None);
         stream.close().await?;
         assert_eq!(connection.state.cursors_closed, 1);

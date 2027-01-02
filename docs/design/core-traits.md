@@ -3,8 +3,8 @@
 状态：以下类型分工与执行方向 ✅ 已确认（维护者，2026-12-31）；trait 的具体签名、关联类型与
 生命周期仍 ❓（2027-01-02 已落地 `Executor<'a>`、取行 API 与结果流，见下）。
 
-实现进度（2027-01-02）：第一版 trait 骨架已落在 `crates/db/src/traits.rs`，行视图 / 解码在
-`crates/db/src/row.rs`，游标与结果流在 `crates/db/src/stream.rs`：
+实现进度（2027-01-02）：第一版 trait 骨架已落在 `crates/db/src/traits.rs`，行视图 / serde
+反序列化在 `crates/db/src/row.rs`，游标与结果流在 `crates/db/src/stream.rs`：
 
 - `Driver` 关联 `Connection` / `Config` / `Dialect` / `Statement` / `Params` / `Row` 并提供
   `connect`；`Row` 实现 `RowView`，`Driver` 不再关联 `FetchStream`。
@@ -16,7 +16,8 @@
   类型；事务闭包参数的 `&mut Transaction` 同样实现 `Executor`。闭包事务由
   `Connection::begin_transaction` 统一驱动：闭包返回 `Ok` 提交、`Err` 回滚，不向用户返回事务
   guard。
-- `RowCursor` 由驱动实现；核心 `FetchStream<Cursor, R>` 负责解码、`map` 与关闭游标。
+- `RowCursor` 由驱动实现；核心 `FetchStream<Cursor, R>` 通过 serde 把原始行解码成目标类型，
+  并负责 `map` 与关闭游标。
 - `fetch_one` 0 行返回 `Error::NotFound`（该变体已新增）。
 
 上方 §3 的待确认项继续保留（已收敛项见对应条目）。
@@ -51,10 +52,12 @@
 
 ## 2. 执行、行视图与流
 
-- ✅ 执行结果以**原始行视图**表示：`RowCursor::Row<'a>` 实现 `RowView`；业务模型通过
-  `Deserialize<'row>` 解码，业务模型本身不是行视图。
-- ✅ 行视图的借用生命周期用 **GAT** 表达（`RowCursor::Row<'a>`）；`Deserialize<'row>` 绑定
-  行缓冲的借用生命周期。不采用回调闭包，以支持游标获取中途中断。
+- ✅ 执行结果以**原始行视图**表示：`RowCursor::Row<'a>` 实现 `RowView`；业务模型通过 serde 的
+  `Deserialize` 解码（模型端可 `#[derive(serde::Deserialize)]`；`fetch_*` 目标要求
+  `DeserializeOwned`），业务模型本身不是行视图。
+- ✅ 行视图的借用生命周期用 **GAT** 表达（`RowCursor::Row<'a>`）；核心在 `row.rs` 把
+  `RowView` 适配为 serde map，`Deserialize<'de>` 绑定行缓冲的借用生命周期。不采用回调闭包，
+  以支持游标获取中途中断。
 - ✅ 目标是尽量零拷贝：不需要所有权时不复制，行视图借用输入缓冲；单行 / 流式接口允许借用
   行缓冲。`fetch_all` / `fetch_one` 当前解码为拥有所有权的目标类型；借用型模型的缓冲归属
   仍待确认。
@@ -70,8 +73,9 @@
 
 1. `PoolConnection` / `Pool` 如何实现 `Executor`，以及是否保留 `get_mut_executor` 之外的便捷入口；
    `PoolConnection` 与 `Connection` 的 `Executor` 实现是否完全复用。
-2. `RowView` / `Deserialize<'row>` 的最终签名与零拷贝边界：`ValueRef` 当前覆盖 Null / Integer /
-   Real / Text / Blob；是否需要列类型、更多值类型、借用型模型的 RowSet 绑定。
+2. `RowView` 与 serde 行反序列化适配的最终签名与零拷贝边界：`ValueRef` 当前覆盖 Null / Integer /
+   Real / Text / Blob；是否需要列类型、更多值类型、借用型模型（非 `DeserializeOwned`）的
+   RowSet 绑定。
 3. `CollectRows` 是否扩展到 `Vec<T>` 之外的容器，以及 `fetch_one` 对多行的语义（当前取第一行）。
 4. `FetchStream::abort` / `close` 对阻塞中的 `next` 的取消语义、连接清理、复用或毒化，是否
    需要独立取消句柄。

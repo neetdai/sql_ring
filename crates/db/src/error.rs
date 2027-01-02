@@ -51,6 +51,10 @@ pub enum Error {
         actual: &'static str,
     },
 
+    /// 行解码失败：缺少必需列、列类型无法由 serde 表示，或自定义校验拒绝该行。
+    #[error("行解码失败: {0}")]
+    Decode(String),
+
     /// 数据库返回了业务错误（SQL 语法、约束冲突、权限不足等）。
     #[error("数据库错误 (code={code:?}): {message}")]
     Database {
@@ -88,3 +92,9 @@ pub enum Error {
 
 /// 本 crate 及整个仓库常用的结果别名。
 pub type Result<T, E = Error> = StdResult<T, E>;
+
+impl serde::de::Error for Error {
+    fn custom<T: std::fmt::Display>(msg: T) -> Self {
+        Self::Decode(msg.to_string())
+    }
+}

@@ -17,7 +17,7 @@
 //!
 //! ## 当前状态
 //!
-//! 脚手架阶段：错误类型、核心 trait、行视图 / 解码与结果流已定义，连接池与连接实现尚未实现。
+//! 脚手架阶段：错误类型、核心 trait、行视图 / serde 解码与结果流已定义，连接池与连接实现尚未实现。
 //! 影响可扩展性的公开枚举（如 [`Error`] / [`ValueRef`]）标注了 `#[non_exhaustive]`。
 //!
 //! ## TLS 后端
@@ -55,7 +55,7 @@ pub mod stream;
 pub mod traits;
 
 pub use error::{Error, Result};
-pub use row::{Deserialize, RowView, ValueRef};
+pub use row::{Deserialize, DeserializeOwned, RowView, ValueRef};
 pub use stream::{CollectRows, FetchStream, RowCursor};
 pub use traits::{Connection, Driver, Executor, Transaction};
 

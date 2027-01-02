@@ -13,7 +13,9 @@
 
 use std::marker::PhantomData;
 
-use crate::row::{Deserialize, RowView};
+use serde::de::DeserializeOwned;
+
+use crate::row::{RowView, from_row};
 use crate::{Error, Result};
 
 /// 驱动实现的原始行游标。
@@ -63,7 +65,7 @@ impl<C: RowCursor, R> FetchStream<C, R> {
 
 impl<C: RowCursor, R> FetchStream<C, R>
 where
-    for<'row> R: Deserialize<'row>,
+    R: DeserializeOwned,
 {
     /// 读取并解码下一行；没有更多行时返回 `None`。
     ///
@@ -77,7 +79,7 @@ where
         let Some(raw) = self.cursor.next().await? else {
             return Ok(None);
         };
-        Ok(Some(R::deserialize(&raw)?))
+        Ok(Some(from_row(&raw)?))
     }
 
     /// 关闭游标。
@@ -146,7 +148,7 @@ where
 /// 目前只为 `Vec<T>` 提供实现；`T` 必须是可解码为任意行长度的所有权类型。
 pub trait CollectRows: Sized {
     /// 单行解码目标类型。
-    type Row: for<'row> Deserialize<'row>;
+    type Row: DeserializeOwned;
 
     /// 从所有解码后的行构造 `Self`。
     fn from_rows<I>(rows: I) -> Self
@@ -156,7 +158,7 @@ pub trait CollectRows: Sized {
 
 impl<T> CollectRows for Vec<T>
 where
-    T: for<'row> Deserialize<'row>,
+    T: DeserializeOwned,
 {
     type Row = T;
 

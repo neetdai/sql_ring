@@ -45,8 +45,8 @@
   在消息处理完成或反序列化为拥有所有权的类型之前不复制；生命周期 `'a` 绑定源缓冲。
 - 帧层先校验长度再切分切片，不为单条消息新建临时缓冲。
 - 编码直接写入调用方提供的输出缓冲（必要时预留空间），避免为每条消息新建 `Vec`。
-- 行解码 trait 使用行缓冲生命周期（`Deserialize<'row>`，见 [query-attribute.md](query-attribute.md)），
-  允许零拷贝借用列值；需要返回所有权时由具体类型决定复制。
+- 行解码使用 serde 的 `Deserialize<'de>`（见 [query-attribute.md](query-attribute.md)）；核心把
+  `RowView` 适配为 serde map，`'de` 绑定行缓冲生命周期。需要返回所有权时由具体类型决定复制。
 - ❓ 具体依赖边界待定：例如是否允许 `bytes` 这类只提供缓冲区抽象的工具 crate；
   每个驱动的协议层放在驱动 crate 的 `proto` 模块，还是拆成独立的 sans-io crate。
 - ✅ SQLite 不经过网络线协议：其「协议层」映射为数据库文件格式解析层（sans-io、零拷贝，已实现），

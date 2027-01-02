@@ -1,6 +1,6 @@
 # `#[ring_orm::Query]` 属性宏
 
-状态：占位符规范、返回值映射、函数体生成、泛型返回与 `Deserialize<'row>` 行解码 ✅ 已确认；
+状态：占位符规范、返回值映射、函数体生成、泛型返回与 serde `Deserialize` 行解码 ✅ 已确认；
 执行器识别与 SQL 校验范围 🟡 / ❓。
 
 ## 1. 形式
@@ -25,7 +25,8 @@ async fn list_by_name(
 
 ### 1.1 泛型返回与行解码（✅）
 
-`#[Query]` 函数可以是泛型函数，返回类型 `T` 只要求实现行解码 trait `Deserialize<'_>`：
+`#[Query]` 函数可以是泛型函数，返回类型 `T` 只要求实现 serde 的行解码 trait
+`Deserialize<'_>`：
 
 ```rust
 #[ring_orm::Query(
@@ -43,10 +44,11 @@ where
 }
 ```
 
-- ✅ 行解码 trait 命名为 `Deserialize<'row>`（取代早期文档中的 `FromRow`）：`'row` 绑定行数据
-  缓冲的生命周期，允许实现从行缓冲零拷贝借用列值；拥有所有权的类型（`String` 等）在解码时复制。
-- ✅ 执行层输出**原始行视图**；`Deserialize<'row>` 的职责是把原始行视图转换为业务模型。行视图
-  借用行缓冲的生命周期用 GAT 表达，目标尽量零拷贝（见 [core-traits.md](core-traits.md)）。
+- ✅ 行解码使用 serde 的 `Deserialize`（取代早期文档中的 `FromRow` 与自定义行解码 trait）：
+  `'de` 绑定行数据缓冲的生命周期；`fetch_*` 面向拥有所有权的目标类型（`DeserializeOwned`），
+  借用型模型是后续的零拷贝扩展。
+- ✅ 执行层输出**原始行视图**；核心在 `row.rs` 把 `RowView` 适配为 serde map，serde 负责把
+  原始行转换为业务模型。行视图借用行缓冲的生命周期用 GAT 表达（见 [core-traits.md](core-traits.md)）。
 - ✅ `#[Query]` 不要求返回具体模型：只要 `T: Deserialize<'_>` 即可，`T` 可以是模型、DTO、标量等。
 - 🟡 泛型函数在签名中显式给出 `T: Deserialize<'_>` 约束（如示例）；宏生成的函数体依赖该约束才能编译。
 
@@ -86,7 +88,7 @@ where
 
 - ✅ `u64` 不用来表示受影响行数（避免与 `count(*)` 的 `i64` 混淆）。
 - ✅ `E` 必须实现 `From<ring_orm::Error>`；宏生成的代码把内部错误转换为 `E`。
-- ✅ 标量类型（如 `i64`）按单列映射实现 `Deserialize<'row>`。
+- ✅ 标量类型（如 `i64`）按单列映射实现 serde 的 `Deserialize`。
 - ✅ 列匹配规则：行解码按**列名**匹配字段（`#[column = "..."]` 名字优先，否则字段名）；标量按单列
   取第一列。`#[Query]` 查询的列顺序可以与结构体字段顺序不同；SQL 返回的额外列忽略。
 - ✅ 被反序列化的结构体必须实现 `Default`：解码从 `Default::default()` 出发按列名填充映射字段；

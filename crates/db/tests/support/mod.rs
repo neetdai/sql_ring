@@ -5,9 +5,10 @@
 
 #![allow(dead_code)]
 
-use ring_orm_db::row::{Deserialize, RowView, ValueRef};
+use ring_orm_db::row::{RowView, ValueRef};
 use ring_orm_db::stream::RowCursor;
 use ring_orm_db::{Connection, Driver, Error, Executor, Result, Transaction};
+use serde::Deserialize;
 
 pub struct MockDriver;
 pub struct MockConfig;
@@ -42,30 +43,20 @@ impl RowView for MockRowView {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct MockModel(pub String);
-
-impl<'row> Deserialize<'row> for MockModel {
-    fn deserialize<R: RowView + ?Sized>(row: &'row R) -> Result<Self> {
-        match row.get(0) {
-            Some(ValueRef::Text(text)) => Ok(Self(text.to_owned())),
-            _ => Err(Error::TypeMismatch {
-                expected: "text",
-                actual: "non-text",
-            }),
-        }
-    }
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub struct MockModel {
+    pub value: String,
 }
 
 /// A model that always fails to decode, used to assert cursor cleanup on decode errors.
 pub struct RejectingModel;
 
-impl<'row> Deserialize<'row> for RejectingModel {
-    fn deserialize<R: RowView + ?Sized>(_row: &'row R) -> Result<Self> {
-        Err(Error::TypeMismatch {
-            expected: "never",
-            actual: "anything",
-        })
+impl<'de> Deserialize<'de> for RejectingModel {
+    fn deserialize<D>(_deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Err(<D::Error as serde::de::Error>::custom("rejecting model"))
     }
 }
 

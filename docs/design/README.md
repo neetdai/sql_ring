@@ -20,7 +20,7 @@
 | [protocol.md](protocol.md) | 协议层：手写、sans-io、零拷贝，与 IO 层分离 |
 | [model-derive.md](model-derive.md) | `#[derive(ring_orm::Model)]`：属性、生成的接口、列元数据与类型映射 |
 | [query-builder.md](query-builder.md) | 模型查询构建器：`when_*` / `or_when_*` / `and` / `or`、子查询、排序分页、终端方法 |
-| [query-attribute.md](query-attribute.md) | `#[ring_orm::Query]`：SQL 属性宏、占位符、返回值映射、泛型 `Deserialize<'row>` |
+| [query-attribute.md](query-attribute.md) | `#[ring_orm::Query]`：SQL 属性宏、占位符、返回值映射、泛型 serde `Deserialize` |
 | [model-crud.md](model-crud.md) | insert / update / delete / select for update、软删除、钩子、自动时间字段 |
 | [schema-sync.md](schema-sync.md) | schema 三档模式：编译期检查 / 运行时检查 / 不检查 |
 | [postgresql-client.md](postgresql-client.md) | PostgreSQL 客户端范围、compio 约束、里程碑 |
@@ -50,12 +50,14 @@
   `Transaction` 是 trait；`Executor<'a>` 实现给 `&'a mut Connection` / `&'a mut Transaction`
   等引用（`get_mut_executor()` 返回 `&mut Self`），方法消费 `self`，结果流是核心
   `FetchStream<Cursor, R>`；执行结果是原始行视图（`RowCursor::Row<'a>` 用 GAT 表达），业务
-  模型通过 `Deserialize<'row>` 转换；游标中断由 `FetchStream::abort` / `close` 负责
+  模型通过 serde 的 `Deserialize` 转换；游标中断由 `FetchStream::abort` / `close` 负责
   （见 [core-traits.md](core-traits.md)）。
-- ✅ **行解码**：`#[derive(Model)]` 与 `#[Query]` 共用行解码 trait `Deserialize<'row>`
-  （取代早期文档中的 `FromRow`），支持零拷贝借用行缓冲；`#[Query]` 函数支持泛型返回
-  `T: Deserialize<'_>`。行映射按**列名**匹配字段（`#[column]` 名优先，否则字段名），目标结构体
-  须实现 `Default`，`#[skip]` 字段取其 `Default` 值（见 [query-attribute.md](query-attribute.md)）。
+- ✅ **行解码**：使用 serde 的 `Deserialize`（取代早期文档中的自定义 `FromRow` / 行解码
+  trait）；模型直接 `#[derive(serde::Deserialize)]`，核心在 `row.rs` 把 `RowView` 适配为
+  serde map。`fetch_all` / `fetch_one` / `fetch_stream` 的目标类型要求 `DeserializeOwned`；
+  `#[Query]` 函数支持泛型返回 `T: Deserialize<'_>`。行映射按**列名**匹配字段
+  （`#[column]` 名优先，否则字段名），目标结构体须实现 `Default`，`#[skip]` 字段取其
+  `Default` 值（见 [query-attribute.md](query-attribute.md)）。
 - ✅ 方言差异只在驱动的 `Dialect` / 渲染层处理，构建器本身与数据库无关。
 - ✅ SQLite 路线：**纯 Rust**（不引入 SQLite C 库）。
 - ✅ schema 三档 feature 挂在 `ring-orm` 上，**严格三选一**；默认档 `schema-runtime`；
@@ -87,5 +89,5 @@
 14. ❓ PostgreSQL 客户端细节：认证 / TLS / `sslmode` / 结果格式 / 语句缓存 / v1 类型覆盖 / 通知处理等
     （见 [postgresql-client.md](postgresql-client.md)）。
 15. ❓ 核心 trait 具体签名与执行模型：`PoolConnection` 的 `Executor` 实现、`RowView` /
-    `Deserialize<'row>` 的零拷贝边界、`Statement` / 参数 / 方言、`FetchStream::abort` 的
+    serde 行反序列化的零拷贝边界、`Statement` / 参数 / 方言、`FetchStream::abort` 的
     取消语义等（见 [core-traits.md](core-traits.md)）。

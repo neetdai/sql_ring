@@ -163,12 +163,13 @@ PostgreSQL/MySQL 的协议层已经提供零拷贝的借用视图：`DataRow` / 
 
 - 网络驱动的接收缓冲属于连接/codec，**不能把行生命周期直接绑在连接的临时读缓冲上**；
 - SQLite 的同步引擎在驱动内部的工作线程上运行，引擎内部指针不能跨线程借给 compio 线程；
-- ORM 的行解码 trait `Deserialize<'row>` 需要在一个稳定缓冲上借用字段（✅，见 [query-attribute.md](query-attribute.md)）。
+- ORM 的 serde 行解码需要在一个稳定缓冲上借用字段（核心在 `row.rs` 把 `RowView` 适配为
+  serde map；✅，见 [query-attribute.md](query-attribute.md)）。
 
 ### 4.2 建议模型 🟡
 
-驱动通过 `RowCursor::Row<'a>` 暴露原始行视图；trait 层当前已落地 `RowView` / `ValueRef` /
-`Deserialize<'row>`：
+驱动通过 `RowCursor::Row<'a>` 暴露原始行视图；trait 层当前已落地 `RowView` / `ValueRef` 与
+serde 行反序列化适配（业务类型直接 `#[derive(serde::Deserialize)]`）：
 
 ```text
 执行查询
@@ -177,21 +178,21 @@ PostgreSQL/MySQL 的协议层已经提供零拷贝的借用视图：`DataRow` / 
 RowCursor::Row<'a>: RowView（借用或拥有稳定行缓冲）
    │  get() -> ValueRef<'_>
    ▼
-Deserialize<'row>
+serde::Deserialize<'de>
    ▼
 T 或 Vec<T>（由调用方/ORM 决定所有权）
 ```
 
-- 行视图的借用生命周期用 GAT（`RowCursor::Row<'a>`）表达；`Deserialize<'row>` 绑定行缓冲的
-  借用生命周期。
+- 行视图的借用生命周期用 GAT（`RowCursor::Row<'a>`）表达；核心适配器把列名 / 列值作为 serde
+  map 交给 `Deserialize<'de>`，其 `'de` 绑定行缓冲的借用生命周期。
 - 连接层可以让 `RowSet` 拥有连续 / 分块缓冲，并让 `RowRef<'row>` 实现 `RowView`；`RowSet`
   不依赖连接对象，也不依赖下一次网络读取（具体类型待实现）。
-- `fetch_all` / `fetch_one` 当前把每行解码成拥有所有权的 `T`；借用型模型的生命周期必须与一个
-  拥有缓冲的对象绑定，具体形态待确认。
+- `fetch_all` / `fetch_one` 当前把每行解码成拥有所有权的 `T`（serde `DeserializeOwned`）；
+  借用型模型的生命周期必须与一个拥有缓冲的对象绑定，具体形态待确认。
 - `fetch_stream` 返回的核心 `FetchStream` 逐行解码为拥有的 `T`；原始 `Row` 视图只在 `next`
   调用期间存活。
 - PostgreSQL/MySQL 可以把协议层解析出的行数据放入驱动拥有的缓冲；SQLite 工作线程把结果写入
-  驱动拥有的缓冲，再交回调用方线程；引擎到该缓冲有一次边界搬运，之后的 `Deserialize` 仍然在
+  驱动拥有的缓冲，再交回调用方线程；引擎到该缓冲有一次边界搬运，之后由 serde 适配器仍在
   行缓冲上解码。
 
 如果未来支持批次流式结果，应以“拥有缓冲的批次（batch）”为单位返回，批次由调用方消费并释放；
@@ -344,6 +345,6 @@ SQLite 路线确认为纯 Rust、不依赖 SQLite C 库（✅，见 [README.md](
 
 - 连接池、常驻/临时连接、心跳、RAII guard、闭包事务：[core-pool.md](core-pool.md)（✅）
 - 协议层手写、sans-io、零拷贝：[protocol.md](protocol.md)（✅）
-- 行解码 `Deserialize<'row>`：[query-attribute.md](query-attribute.md)（✅）
+- 行解码（serde `Deserialize`）：[query-attribute.md](query-attribute.md)（✅）
 - 数据库命名、方言隔离、纯 Rust SQLite 路线：[README.md](README.md)（✅）
 - 线程模型与红线：[Agent.md](../../Agent.md)

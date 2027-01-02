@@ -15,7 +15,12 @@ fn ok_closure_commits_and_returns_value() {
                 let rows = transaction
                     .fetch_all::<Vec<MockModel>>(MockStatement, MockParams)
                     .await?;
-                assert_eq!(rows, vec![MockModel("row".into())]);
+                assert_eq!(
+                    rows,
+                    vec![MockModel {
+                        value: "row".into()
+                    }]
+                );
                 Ok(42)
             })
             .await?;
