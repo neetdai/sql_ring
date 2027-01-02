@@ -53,7 +53,7 @@ SQLite 的数据库文件格式解析层已落地；连接、连接池与 ORM �
 | 路径 | 实际内容 |
 | --- | --- |
 | `Cargo.toml` | 根包 `ring-orm`（门面）+ workspace 根；驱动 feature 与 TLS feature 转发；`default = []`；`[workspace.dependencies]` 统一锁定 `compio`（`default-features = false`）、`thiserror` 与 `serde`（`derive`） |
-| `src/lib.rs` | 门面：`#![forbid(unsafe_code)]`，重导出 `Error`/`Result`，按 feature 重导出 `postgresql` / `mysql` 驱动 |
+| `src/lib.rs` | 门面：`#![forbid(unsafe_code)]`，重导出 `Error`/`Result`，按 feature 重导出 `postgresql` / `mysql` / `sqlite` 驱动 |
 | `crates/db/` | **核心层**骨架，包名 `ring-orm-db`：`src/lib.rs`（架构说明 + TLS 互斥保护）、`src/error.rs`（统一 `Error` 枚举）、`src/traits.rs`（`Driver` / `Connection` / `Executor` / `Transaction`：闭包式事务、`Connection` / `Transaction` 的 `get_mut_executor`、`Executor<'a>` 实现给连接 / 事务引用与 `fetch_cursor` 底层入口）、`src/row.rs`（`RowView` / `ValueRef` + serde 行反序列化适配，`Deserialize` / `DeserializeOwned` 来自 serde）、`src/stream.rs`（`RowCursor` / 核心 `FetchStream<Cursor, R>` / `CollectRows`，`map` 在正常与错误路径关闭游标）、`tests/traits.rs`（事务提交 / 回滚 / 错误）与 `tests/executor.rs`（`fetch_all` / `fetch_one` / `fetch_stream` / `map` / 游标关闭，含共享 mock `tests/support/`）；连接池、连接实现与行缓冲具体类型尚未实现 |
 | `crates/postgresql/` | 包名 `ring-orm-postgresql`：`src/lib.rs`（驱动入口、重导出）、`src/proto/`（手写、sans-io、零拷贝的 PostgreSQL v3 协议层）、`tests/protocol.rs`（协议集成测试）；连接/类型/方言待实现 |
 | `crates/mysql/` | 包名 `ring-orm-mysql`：`src/lib.rs`、`src/proto/`（手写、sans-io、零拷贝的 MySQL 协议层）、`tests/`（协议集成测试）；连接/类型/方言待实现 |
@@ -162,7 +162,7 @@ SQLite 的数据库文件格式解析层已落地；连接、连接池与 ORM �
 | 路径 | 包名 | 职责 | 允许依赖 |
 | --- | --- | --- | --- |
 | `src/` | `ring-orm` | **门面**：重导出、`Database`/`Pool` 入口、feature 开关聚合 | `ring-orm-db` + 各驱动（feature 门控） |
-| `crates/db` | `ring-orm-db` | **核心层**：连接/语句/行/值的抽象、trait 定义、连接池、心跳、错误、方言接口 | 仅 `compio`、`thiserror`、`bytes` 等基础设施 |
+| `crates/db` | `ring-orm-db` | **核心层**：连接/语句/行/值的抽象、trait 定义、连接池、心跳、错误、方言接口 | 仅 `compio`、`thiserror`、`serde`、`bytes` 等基础设施 |
 | `crates/postgresql` | `ring-orm-postgresql` | **PostgreSQL 驱动**：协议层已实现，连接/类型/方言待实现 | `ring-orm-db` + `compio` |
 | `crates/mysql` | `ring-orm-mysql` | **MySQL / MariaDB 驱动**：协议层已实现，连接/类型/方言待实现 | `ring-orm-db` + `compio` |
 | `crates/sqlite` | `ring-orm-sqlite` | **SQLite 驱动**：文件格式解析层已实现，引擎/VFS/连接待实现 | `ring-orm-db` + `compio` |
@@ -173,16 +173,24 @@ SQLite 的数据库文件格式解析层已落地；连接、连接池与 ORM �
 ring-orm              ──> ring-orm-db               ✅ 门面依赖核心层
 ring-orm              ──> ring-orm-postgresql       ✅ 门面依赖驱动（feature 门控）
 ring-orm              ──> ring-orm-mysql            ✅ 门面依赖驱动（feature 门控）
+ring-orm              ──> ring-orm-sqlite           ✅ 门面依赖驱动（feature 门控）
 ring-orm-postgresql   ──> ring-orm-db               ✅ 驱动依赖核心层
 ring-orm-mysql        ──> ring-orm-db               ✅ 驱动依赖核心层
-ring-orm-db           ──> compio, thiserror         ✅ 核心层只依赖基础设施
+ring-orm-sqlite       ──> ring-orm-db               ✅ 驱动依赖核心层
+ring-orm-db           ──> compio, thiserror, serde  ✅ 核心层只依赖基础设施
 
 ring-orm-db           ──> ring-orm-postgresql       ❌ 绝对禁止
 ring-orm-db           ──> ring-orm-mysql            ❌ 绝对禁止
+ring-orm-db           ──> ring-orm-sqlite           ❌ 绝对禁止
 ring-orm-postgresql   ──> ring-orm-mysql            ❌ 绝对禁止
+ring-orm-postgresql   ──> ring-orm-sqlite           ❌ 绝对禁止
 ring-orm-mysql        ──> ring-orm-postgresql       ❌ 绝对禁止
+ring-orm-mysql        ──> ring-orm-sqlite           ❌ 绝对禁止
+ring-orm-sqlite       ──> ring-orm-postgresql       ❌ 绝对禁止
+ring-orm-sqlite       ──> ring-orm-mysql            ❌ 绝对禁止
 ring-orm-postgresql   ──> ring-orm                  ❌ 绝对禁止（反向依赖门面）
 ring-orm-mysql        ──> ring-orm                  ❌ 绝对禁止（反向依赖门面）
+ring-orm-sqlite       ──> ring-orm                  ❌ 绝对禁止（反向依赖门面）
 ```
 
 - **核心层不认识任何具体数据库。** 如果 `ring-orm-db` 里出现 `Postgres` / `MySql` 字样，设计已经错了。

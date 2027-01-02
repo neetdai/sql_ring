@@ -28,26 +28,21 @@
 ## 2. 分层与依赖
 
 ```text
-                         ring-orm（Model / QueryBuilder / #[Query]）
-                                      │
-                                      ▼
-  ┌──────────────────────────────────────────────────────────────┐
-  │ ring-orm-db                                                  │
-  │ Driver · Connection · Executor · Transaction · Pool<D>       │
-  │ Dialect / Capabilities · RowSet · Error                      │
-  └──────────────────────────────────────────────────────────────┘
-                    ▲                         ▲
-          ┌─────────┴─────────┐     ┌─────────┴─────────┐
-          │ ring-orm-postgresql│     │ ring-orm-mysql     │
-          │ proto + compio     │     │ proto + compio     │
-          │ transport/TLS/auth │     │ transport/TLS/auth │
-          └────────────────────┘     └────────────────────┘
-                    ▲
-          ┌─────────┴─────────┐
-          │ ring-orm-sqlite    │
-          │ 纯 Rust 引擎        │
-          │ 同步执行 → 驱动内适配 │
-          └────────────────────┘
+                   ring-orm（Model / QueryBuilder / #[Query]）
+                                        │
+                                        ▼
+  ┌──────────────────────────────────────────────────────────────────────────┐
+  │ ring-orm-db                                                              │
+  │ Driver · Connection · Executor · Transaction · Pool<D>                   │
+  │ Dialect / Capabilities · RowSet · Error                                  │
+  └──────────────────────────────────────────────────────────────────────────┘
+             ▲                         ▲                         ▲
+             │                         │                         │
+  ┌──────────┴───────────┐  ┌──────────┴───────────┐  ┌──────────┴───────────┐
+  │ ring-orm-postgresql  │  │ ring-orm-mysql       │  │ ring-orm-sqlite      │
+  │ proto + compio       │  │ proto + compio       │  │ proto + Rust engine  │
+  │ transport/TLS/auth   │  │ transport/TLS/auth   │  │ in-driver sync       │
+  └──────────────────────┘  └──────────────────────┘  └──────────────────────┘
 ```
 
 - `ring-orm-db` **不认识任何具体数据库**（✅，见 [core-pool.md](core-pool.md)）。核心中不出现
@@ -280,7 +275,7 @@ SQLite 路线确认为纯 Rust、不依赖 SQLite C 库（✅，见 [README.md](
 
 | 部分 | PostgreSQL | MySQL / MariaDB | SQLite |
 | --- | --- | --- | --- |
-| 协议层 | 已完成 `proto`（✅） | 已完成 `proto`（✅） | 引擎/VFS 适配待设计 |
+| 协议层 | 已完成 `proto`（✅） | 已完成 `proto`（✅） | 无网络协议；已完成文件格式解析层 `proto`（✅），引擎/VFS 待实现 |
 | 传输 | compio TCP / TLS | compio TCP / TLS | 本地文件 / 内存 |
 | 认证 | MD5 / SCRAM 等（连接层实现） | `mysql_native_password` / `caching_sha2_password` 等（连接层实现） | 无 |
 | 执行适配 | compio 完成式 IO + 协议状态机 | 同左 | 驱动内工作线程/blocking 适配 |
